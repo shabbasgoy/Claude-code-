@@ -35,6 +35,7 @@ import {
   executableCandidates,
   openMailcraft,
   settingsDir,
+  startOnce,
 } from './mailcraft';
 import { decideNavigation, decidePopup, originBelongsTo, type ServiceHosts } from './navigation';
 import { AlertCentre } from './notify/alert-centre';
@@ -485,6 +486,18 @@ async function readControlKey(): Promise<string | null> {
   }
 }
 
+/** Starts MailCraft's program, unless one this hub started a moment ago is still coming up. */
+const startMailcraft = startOnce((executable, args) => {
+  const child = spawn(executable, args, { detached: true, stdio: 'ignore' });
+  child.unref();
+  return {
+    ended: (then) => {
+      child.once('error', then);
+      child.once('exit', then);
+    },
+  };
+}, Date.now);
+
 async function runMailcraft(): Promise<MailcraftStatus> {
   try {
     return await openMailcraft({
@@ -492,18 +505,14 @@ async function runMailcraft(): Promise<MailcraftStatus> {
       readKey: readControlKey,
       candidates: executableCandidates(process.platform, process.env),
       exists,
-      launch: (executable, args) => {
-        const child = spawn(executable, args, { detached: true, stdio: 'ignore' });
-        child.on('error', () => undefined);
-        child.unref();
-      },
+      launch: startMailcraft,
     });
   } catch (error) {
     return { state: 'error', message: error instanceof Error ? error.message : String(error) };
   }
 }
 
-/** Opens MailCraft and tells the Mail page how it went. Clicks while it is opening share one attempt. */
+/** Opens MailCraft and tells the Mail page how it went. Clicks while it is being asked share one attempt. */
 const showMailcraft = singleFlight(async (): Promise<MailcraftStatus> => {
   const tell = (status: MailcraftStatus): void => {
     const mailPage = pages.get('mail')?.webContents;

@@ -8,6 +8,9 @@
  *
  * Run with: npm run test:app   (on Linux without a screen: xvfb-run -a npm run test:app)
  */
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { Frame, Page } from 'playwright-core';
 import type { FakeMail } from './fake-mailcraft';
@@ -1036,6 +1039,35 @@ describe('the Mail tab', () => {
     await hub.openTab('mail');
     await eventually(() => expect(hub.fake.callsTo('ui.focus').length).toBeGreaterThan(first));
     expect(await mail.locator('#help').isHidden()).toBe(true);
+  });
+
+  test('MailCraft is started once, however often it is asked for while it is still coming up', async () => {
+    // A stand-in for MailCraft's program: it notes each time it is started, then stays up a while
+    // without ever answering, as the real one does for its first seconds.
+    const folder = await mkdtemp(path.join(tmpdir(), 'hub-stand-in-'));
+    try {
+      const starts = path.join(folder, 'starts.log');
+      const program = path.join(folder, 'stand-in-mailcraft.sh');
+      await writeFile(program, `#!/bin/sh\necho started >> '${starts}'\nsleep 12\n`, { mode: 0o755 });
+      const count = async (): Promise<number> => (await readFile(starts, 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
+      await start({ mailcraft: 'closed', env: { SLINGIN_HUB_MAILCRAFT: program, SLINGIN_HUB_START_MAILCRAFT: '1' } });
+      // The hub starts it by itself on finding it closed.
+      await eventually(async () => expect(await count()).toBe(1));
+
+      const dashboard = await hub.dashboard();
+      await eventually(async () => expect((await hub.watchLine()).openButtonShown).toBe(true));
+      await dashboard.locator('#watch-open').click();
+      await dashboard.locator('#watch-open').click();
+      const mail = await hub.openTab('mail');
+      await eventually(async () => expect(await mail.locator('#status').textContent()).toContain('starting'));
+      await hub.openTab('dashboard');
+      await hub.openTab('mail');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+
+      expect(await count()).toBe(1);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 });
 

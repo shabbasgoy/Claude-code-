@@ -176,6 +176,31 @@ export interface OpenDeps {
   launch: (executable: string, args: string[]) => void;
 }
 
+/** How long a MailCraft that was just started is given to come up before it may be started again. */
+const STARTING_ALLOWANCE_MS = 20_000;
+
+/**
+ * Makes a way of starting a program that starts it once at a time. MailCraft takes some seconds
+ * to come up, and until then looks exactly like a MailCraft that is not running; asked again in
+ * that time (another click, another choice of the Mail tab), this starts nothing. It starts the
+ * program again once the one it started has ended, or has had its time to come up.
+ */
+export function startOnce(
+  start: (executable: string, args: string[]) => { ended: (then: () => void) => void },
+  now: () => number,
+  allowanceMs = STARTING_ALLOWANCE_MS,
+): (executable: string, args: string[]) => void {
+  let comingUp: { since: number } | undefined;
+  return (executable, args) => {
+    if (comingUp && now() - comingUp.since < allowanceMs) return;
+    const mine = { since: now() };
+    comingUp = mine;
+    start(executable, args).ended(() => {
+      if (comingUp === mine) comingUp = undefined;
+    });
+  };
+}
+
 /** Brings MailCraft's window forward, starting the program first when it is not running. */
 export async function openMailcraft(deps: OpenDeps): Promise<OpenResult> {
   const key = await deps.readKey();

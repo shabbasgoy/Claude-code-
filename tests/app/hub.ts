@@ -45,6 +45,8 @@ export interface HubOptions {
   mailcraft?: 'running' | 'closed' | 'impostor';
   /** The most memory, in megabytes, the hub's own program may use: a hub that runs away then stops at once instead of filling the machine. */
   memoryLimitMb?: number;
+  /** Settings for the hub's own environment, over the ones every test hub is given. */
+  env?: Record<string, string>;
 }
 
 export interface WaitingRow {
@@ -368,6 +370,7 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     SLINGIN_HUB_WEBSITE_SENDERS: TEST_SENDERS.website,
     SLINGIN_HUB_STRIPE_SENDERS: TEST_SENDERS.stripe,
     SLINGIN_HUB_XERO_SENDERS: TEST_SENDERS.xero,
+    ...options.env,
   };
 
   const app = await _electron.launch({ executablePath: ELECTRON, args, env });

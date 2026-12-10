@@ -10,6 +10,7 @@ import {
   executableCandidates,
   openMailcraft,
   settingsDir,
+  startOnce,
 } from '../src/main/mailcraft';
 
 describe('settingsDir', () => {
@@ -329,5 +330,69 @@ describe('callControl, when an answer arrives in pieces', () => {
     const failure = await callControl({ port: fake.port, key: KEY, method: 'app.status' }).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(ControlError);
     expect((failure as Error).message).toBe('MailCraft sent an answer that could not be read');
+  });
+});
+
+describe('startOnce', () => {
+  /** A made-up way of starting programs that notes each start and can be told one has ended. */
+  function setUp(allowanceMs?: number) {
+    const started: string[] = [];
+    const endings: Array<() => void> = [];
+    let now = 1_800_000_000_000;
+    const start = startOnce(
+      (executable, args) => {
+        started.push([executable, ...args].join(' '));
+        return { ended: (then) => endings.push(then) };
+      },
+      () => now,
+      allowanceMs,
+    );
+    return { start, started, endings, wait: (ms: number) => (now += ms) };
+  }
+
+  test('starts the program, with what it was given', () => {
+    const { start, started } = setUp();
+    start('/opt/mc', ['--control', '7991']);
+    expect(started).toEqual(['/opt/mc --control 7991']);
+  });
+
+  test('does not start it again while it is still coming up', () => {
+    const { start, started, wait } = setUp();
+    start('/opt/mc', []);
+    wait(500);
+    start('/opt/mc', []);
+    wait(15_000);
+    start('/opt/mc', []);
+    expect(started).toHaveLength(1);
+  });
+
+  test('starts it again once the one it started has ended', () => {
+    const { start, started, endings, wait } = setUp();
+    start('/opt/mc', []);
+    wait(500);
+    endings[0]?.();
+    start('/opt/mc', []);
+    expect(started).toHaveLength(2);
+  });
+
+  test('gives a start twenty seconds to come up, and no longer', () => {
+    const { start, started, wait } = setUp();
+    start('/opt/mc', []);
+    wait(19_999);
+    start('/opt/mc', []);
+    expect(started).toHaveLength(1);
+    wait(1);
+    start('/opt/mc', []);
+    expect(started).toHaveLength(2);
+  });
+
+  test('is not thrown by an old start ending late, after a newer one has begun', () => {
+    const { start, started, endings, wait } = setUp(1000);
+    start('/opt/mc', []);
+    wait(1000);
+    start('/opt/mc', []);
+    endings[0]?.();
+    start('/opt/mc', []);
+    expect(started).toHaveLength(2);
   });
 });
