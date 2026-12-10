@@ -509,6 +509,22 @@ send twice. The log keeps the detail.
   company and Stripe's test mode.
 - The first real orders run on "hold for my click".
 
+Done so far (2026-12-10):
+
+- The rules in 6.7 and the notification pieces in 6.6 have unit tests, all on
+  invented data.
+- The built hub was run on Linux against MailCraft's sample mailbox with
+  made-up emails of each kind. The Admin, Stripe, Xero, Dashboard and Mail
+  counts went up and down as expected, and the practice test order passed
+  every step.
+- One test quote request was sent through the live website's own form with
+  obviously made-up details. Its email reached the business mailbox within
+  seconds, from the orders address, with the subject format in section 3, and
+  the hub's classifier recognised it.
+- Not done: anything on macOS (the packaged app, signing, notifications, the
+  Dock badge), and anything against Xero or Stripe themselves, which needs
+  connections only the owner can grant.
+
 ## 9. Kept ready for later
 
 AI agents are out of this build. Two cheap things keep the door open and are
