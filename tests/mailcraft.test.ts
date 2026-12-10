@@ -348,6 +348,47 @@ describe('callControl, when an answer arrives in pieces', () => {
   });
 });
 
+// Anything can be listening on the port when MailCraft is not, and the hub reads what it sends
+// before that program has proved anything. Unbounded, a few seconds of it fills the hub's memory.
+describe('callControl, when far too much comes back', () => {
+  const TOO_LONG = 'MailCraft sent a longer answer than the hub will read';
+
+  test('gives up on a proof that never ends, without waiting for the time limit', async () => {
+    fake = await fakeMailcraft({ answerChallenge: () => 'x'.repeat(5_000) });
+    const started = Date.now();
+    const failure = await callControl({ port: fake.port, key: KEY, method: 'app.status', timeoutMs: 3_000, maxAnswerBytes: 1_000 }).catch(
+      (e: unknown) => e,
+    );
+    expect(failure).toBeInstanceOf(ControlError);
+    expect((failure as Error).message).toBe(TOO_LONG);
+    expect(Date.now() - started).toBeLessThan(1_500);
+    // The key is only ever sent after the proof.
+    expect(fake.received.some((request) => 'key' in request)).toBe(false);
+  });
+
+  test('gives up on an answer that is longer than it will read', async () => {
+    fake = await fakeMailcraft({ reply: () => ({ ok: true, result: { text: 'x'.repeat(5_000) } }) });
+    const failure = await callControl({ port: fake.port, key: KEY, method: 'mail.get', maxAnswerBytes: 1_000 }).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ControlError);
+    expect((failure as Error).message).toBe(TOO_LONG);
+  });
+
+  test('counts the proof and the answer together', async () => {
+    // The proof line is about 100 bytes, so 600 more is within 1,000 and 950 more is not.
+    fake = await fakeMailcraft({ reply: (request) => ({ ok: true, result: { text: 'x'.repeat((request.params as { size: number }).size) } }) });
+    const ask = (size: number): Promise<unknown> =>
+      callControl({ port: fake!.port, key: KEY, method: 'mail.get', params: { size }, maxAnswerBytes: 1_000 });
+    await expect(ask(600)).resolves.toEqual({ text: 'x'.repeat(600) });
+    await expect(ask(950)).rejects.toThrow(TOO_LONG);
+  });
+
+  test('reads an answer of several megabytes when not told a limit', async () => {
+    const text = 'Quote request: Zoë Example (2 items) — '.repeat(100_000);
+    fake = await fakeMailcraft({ reply: () => ({ ok: true, result: { text } }) });
+    await expect(callControl({ port: fake.port, key: KEY, method: 'mail.get' })).resolves.toEqual({ text });
+  });
+});
+
 describe('startOnce', () => {
   /** A made-up way of starting programs that notes each start and can be told one has ended. */
   function setUp(allowanceMs?: number) {

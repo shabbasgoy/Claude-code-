@@ -69,7 +69,15 @@ export interface ControlCall {
   method: string;
   params?: Record<string, unknown>;
   timeoutMs?: number;
+  /** The most the hub will read back over one connection, in bytes. */
+  maxAnswerBytes?: number;
 }
+
+/**
+ * MailCraft's longest answers (ten thousand list rows, or one large email) are a few megabytes.
+ * Whatever is on the port is read before it has proved anything, so there has to be an end to it.
+ */
+const LONGEST_ANSWER_BYTES = 64 * 1024 * 1024;
 
 interface Reply {
   ok?: boolean;
@@ -77,18 +85,20 @@ interface Reply {
   error?: unknown;
 }
 
-/** Reads the socket one line at a time. */
-function lineReader(socket: Socket): () => Promise<string> {
-  let buffer = '';
+/** Reads the socket one line at a time, and gives up once more than `longest` bytes have come. */
+function lineReader(socket: Socket, longest: number): () => Promise<string> {
+  /** Whole lines that have arrived and not yet been asked for. */
+  const lines: string[] = [];
+  /** The pieces so far of the line still arriving. */
+  let pieces: string[] = [];
+  let received = 0;
   let waiting: { resolve: (line: string) => void; reject: (e: Error) => void } | undefined;
   let failure: Error | undefined;
 
   const pump = (): void => {
     if (!waiting) return;
-    const nl = buffer.indexOf('\n');
-    if (nl >= 0) {
-      const line = buffer.slice(0, nl);
-      buffer = buffer.slice(nl + 1);
+    const line = lines.shift();
+    if (line !== undefined) {
       const w = waiting;
       waiting = undefined;
       w.resolve(line);
@@ -98,16 +108,31 @@ function lineReader(socket: Socket): () => Promise<string> {
       w.reject(failure);
     }
   };
-  // A long answer arrives in pieces, and a piece can end part-way through a letter.
-  const decoder = new StringDecoder('utf8');
-  socket.on('data', (chunk: Buffer) => {
-    buffer += decoder.write(chunk);
-    pump();
-  });
   const fail = (e: Error): void => {
     failure ??= e;
     pump();
   };
+  // A long answer arrives in pieces, and a piece can end part-way through a letter.
+  const decoder = new StringDecoder('utf8');
+  socket.on('data', (chunk: Buffer) => {
+    if (failure) return;
+    received += chunk.length;
+    if (received > longest) {
+      pieces = [];
+      fail(new ControlError('MailCraft sent a longer answer than the hub will read'));
+      socket.destroy();
+      return;
+    }
+    let text = decoder.write(chunk);
+    for (let nl = text.indexOf('\n'); nl >= 0; nl = text.indexOf('\n')) {
+      pieces.push(text.slice(0, nl));
+      lines.push(pieces.join(''));
+      pieces = [];
+      text = text.slice(nl + 1);
+    }
+    if (text) pieces.push(text);
+    pump();
+  });
   socket.on('error', (e: NodeJS.ErrnoException) => {
     const message = `MailCraft's control port: ${e.message}`;
     fail(e.code === 'ECONNREFUSED' ? new NotRunningError(message) : new ControlError(message));
@@ -140,7 +165,7 @@ export async function callControl(call: ControlCall): Promise<unknown> {
   const socket = createConnection({ host: '127.0.0.1', port: call.port });
   const timeoutMs = call.timeoutMs ?? 5000;
   const timer = setTimeout(() => socket.destroy(new Error(`no answer within ${timeoutMs} ms`)), timeoutMs);
-  const readLine = lineReader(socket);
+  const readLine = lineReader(socket, call.maxAnswerBytes ?? LONGEST_ANSWER_BYTES);
   try {
     const nonce = randomBytes(32).toString('hex');
     socket.write(`${JSON.stringify({ id: 0, method: 'auth.challenge', params: { nonce } })}\n`);
