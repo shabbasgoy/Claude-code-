@@ -12,9 +12,21 @@ Xero, Stripe and Claude as tabs, with MailCraft one click away.
 - Back, forward, reload, "tab home" and "open in my normal browser" buttons.
 - A link to somewhere outside a tab's own site opens in your normal browser,
   so a signed-in tab only ever shows its own site.
+- A report, PDF or preview that a site opens in a new window gets its own
+  window, kept on that site. Only the site's own pages can open one: an advert
+  or widget from another site inside the page cannot. A new window that only
+  started a download, or only led to another site, closes by itself.
 - If a page has unsaved changes when you reload, leave or close it, or when
   you quit the hub, the hub asks first ("Leave Xero?"), as a browser would.
-  Choosing **Stay** keeps the hub open with that page as it was.
+  Every open tab and window is asked before any of them is closed, so
+  choosing **Stay** leaves all of them exactly as they were. A page that is
+  too busy to answer within five seconds is asked about by name ("Xero is not
+  answering").
+- If a page cannot be loaded, the tab says so with a **Try again** link.
+  Reload tries the same address again, and Back returns to the page you were
+  on before.
+- Sites in the tabs may copy to the clipboard and go full screen. The camera,
+  microphone, location and notifications are refused.
 - The Mail tab starts MailCraft, or brings it to the front if it is running.
 - The Dashboard lists what is waiting for you: website quote requests and
   orders, Stripe payment notices, and Xero's "could not deliver" notices.
@@ -68,6 +80,22 @@ certificate. Built and used on the same Mac, it opens normally. A copy taken to
 another Mac is blocked the first time: try to open it, then go to System
 Settings › Privacy & Security and press Open Anyway.
 
+### Check it on your Mac
+
+The hub has only ever been run on Linux. To run its tests on your Mac, in the
+same Terminal folder:
+
+```
+npm test
+npm run test:app
+```
+
+`npm test` takes a few seconds. `npm run test:app` takes about three minutes
+and opens and closes the hub's window many times, so leave the Mac alone while
+it runs. It uses made-up pages and a stand-in for MailCraft: it does not load
+the real sites, touch your mailbox or need you to be signed in to anything.
+Each should finish with every test passed.
+
 ## Notifications and the Dock badge
 
 The hub looks at MailCraft every 20 seconds for unread emails of four kinds.
@@ -112,8 +140,10 @@ The Dashboard has a "Send a test notification" button, and says whether it is
 watching or why not.
 
 This has been run end to end on Linux with a test mailbox and made-up emails
-of each kind. Notifications, the Dock badge and the built app have not yet
-been tried on a Mac.
+of each kind, and is checked there by the tests described under
+[For developers](#for-developers). Notifications, the Dock badge, hiding the
+window on close and the built app have not yet been tried on a Mac. See
+[Check it on your Mac](#check-it-on-your-mac).
 
 ## Test order
 
@@ -194,10 +224,15 @@ HUB Safe Storage" use the Keychain. Choose Always Allow.
 ## For developers
 
 ```
-npm test          # unit tests
+npm test           # unit tests
+npm run test:app   # builds the hub, then drives the real window through its scenarios
+npm run coverage   # unit tests, with how much of the code they ran
 npm run typecheck
-npm run build     # bundles into dist/
+npm run build      # bundles into dist/
 ```
+
+`npm run test:app` needs a screen. On Linux without one, run
+`xvfb-run -a npm run test:app`.
 
 - `src/main/tabs.ts`: the tab list. Add a site here.
 - `src/main/navigation.ts`: which addresses a tab may open.
@@ -210,8 +245,16 @@ npm run build     # bundles into dist/
   and emails (`documents.ts`), and the practice stand-ins for Xero, Stripe and
   email (`connectors.ts`). Real connections implement the same three
   interfaces. `test-order.ts` is the practice run.
-- `src/main/shell-rules.ts`: window and pop-up rules.
+- `src/main/shell-rules.ts`: window, pop-up, permission and closing rules.
+- `src/main/error-page.ts`: the "could not be loaded" page, and what Back
+  and Reload do around it.
 - `src/main/main.ts`: the window.
+- `tests/app/`: the scenarios that drive the real hub. `hub.ts` starts the
+  built hub with its own empty profile, serves made-up pages in place of
+  every site, and runs a stand-in for MailCraft (`fake-mailcraft.ts`), so no
+  real site or mailbox is touched. `SLINGIN_HUB_MAILCRAFT_SETTINGS` names the
+  folder the hub reads MailCraft's control key from; the tests point it at
+  their own.
 - `src/renderer/`: the tab strip and the program's own pages.
 - `build/icon.png`: the app icon (drawn in `build/icon.svg`).
 

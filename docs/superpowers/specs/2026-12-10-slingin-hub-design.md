@@ -210,6 +210,21 @@ next, then the dashboard's order list.
   half-filled form.
 - Links from the dashboard open the matching record inside the Xero or Stripe
   tab, not in an outside browser.
+- A tab only ever shows its own site. A link to another site opens in the
+  normal browser. A window a site opens (a report, a PDF, a preview it made
+  itself) gets its own window, held to the same site and looking like the
+  same ordinary browser. Only the site's own pages may open one: a frame from
+  another site inside the page may not, nor may it put an empty page of its
+  own into one that is already open, because a hub window has no address bar
+  to show whose page it is. A new window that never showed anything (it only
+  started a download, or led to another site) is closed.
+- Sites may copy to the clipboard and go full screen. Every other permission
+  (camera, microphone, location, notifications and the rest) is refused, both
+  when a page asks and when it only looks to see what it may use.
+- A page that cannot be loaded is replaced by the hub's own "could not be
+  loaded" page. The failed address and that page count as one step for Back;
+  Reload retries the failed address in place; and the page never carries an
+  address too long for a page's own address to hold.
 - Risk: sites can refuse sign-in from an embedded browser (Google sign-in
   does). The owner signs in to Stripe with a password. If Xero or Stripe
   refuses, that tab falls back to a button that opens the site in the normal
@@ -533,11 +548,29 @@ Done so far (2026-12-10):
   obviously made-up details. Its email reached the business mailbox within
   seconds, from the orders address, with the subject format in section 3, and
   the hub's classifier recognised it.
-- Quitting and closing were run on Linux with a tab that had unsaved changes.
-  The hub asked about that tab by name; "Stay" left the hub and every tab as
-  they were, and "Leave" let the quit go through. Tabs are asked one at a
-  time, the one on show first, and a page that gives no answer for five
-  seconds is closed anyway so it cannot keep the hub open.
+- Quitting and closing: every open tab and pop-up window is first asked,
+  without being closed, whether it has unsaved changes. The owner is then
+  asked about each one that has ("Leave Xero?"), the one on show first.
+  "Stay" calls the whole thing off with every tab and window exactly as it
+  was; only when all have been answered is anything closed. A page that
+  cannot answer within five seconds is asked about by name ("Xero is not
+  answering") instead of being closed behind the owner's back, and the
+  owner's "Close it anyway" lets the quit go through, so a stuck page cannot
+  keep the hub open. Off the Mac, the window's close button asks pop-up
+  windows too.
+- The built hub is driven through 65 scenarios by `npm run test:app`, on
+  Linux: the window and tab strip at every width, the waiting list and
+  counts against a stand-in for MailCraft, the test order, the site tabs
+  (links, pop-up windows, permissions, failed pages, Back and Reload), the
+  Mail tab, and closing and quitting. The site pages are made up and served
+  from inside the test, so no real site, mailbox or sign-in is involved.
+  These tests found two faults the unit tests could not (tabs covering the
+  Back button on a narrower window, and sites being told they might use
+  things they had never asked for), both fixed.
+- The rules those scenarios rest on were also broken on purpose, one small
+  change at a time (51 changes across the engine, the mail count, the
+  navigation and error-page rules). A unit test notices 50 of them; the one
+  left over changes nothing the owner could see.
 - The engine was also run once on a real catalogue item at its real website
   price and supplier cost, outside the repository, still with the practice
   connections. Every step passed, and it showed a wording fault on invoices
