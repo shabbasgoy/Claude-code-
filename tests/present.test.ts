@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { HubItem } from '../src/main/notify/classify';
 import { badgesFor, noticesFor } from '../src/main/notify/present';
 import type { WatchSnapshot } from '../src/main/notify/watcher';
-import { badgeText } from '../src/shared';
+import { badgeText, isNavAction } from '../src/shared';
 
 const quote: HubItem = {
   key: 'mail:41',
@@ -34,6 +34,12 @@ describe('badgeText', () => {
   test('shows the number', () => {
     expect(badgeText(7)).toBe('7');
   });
+  test('shows one', () => {
+    expect(badgeText(1)).toBe('1');
+  });
+  test('shows 99 as it is', () => {
+    expect(badgeText(99)).toBe('99');
+  });
   test('stops counting at 99', () => {
     expect(badgeText(100)).toBe('99+');
   });
@@ -41,6 +47,18 @@ describe('badgeText', () => {
     expect(badgeText(-1)).toBe('');
     expect(badgeText(Number.NaN)).toBe('');
   });
+});
+
+describe('isNavAction', () => {
+  test.each(['back', 'forward', 'reload', 'home', 'external'])('knows the "%s" button', (action) => {
+    expect(isNavAction(action)).toBe(true);
+  });
+  test.each(['', 'sideways', 'Back', 'external ', 'constructor', 'toString', 7, null, undefined, ['back'], { action: 'back' }])(
+    'does not take %j for one of the buttons',
+    (action) => {
+      expect(isNavAction(action)).toBe(false);
+    },
+  );
 });
 
 const payment: HubItem = {

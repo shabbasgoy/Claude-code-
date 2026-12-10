@@ -225,6 +225,18 @@ next, then the dashboard's order list.
   loaded" page. The failed address and that page count as one step for Back;
   Reload retries the failed address in place; and the page never carries an
   address too long for a page's own address to hold.
+- A page whose process stops (a crash, or the computer running short of
+  memory) is replaced by the same kind of page, saying "stopped working"
+  with "Load it again". Call: a blank tab tells the owner nothing, and what
+  was typed there is lost either way, so the page says so. A crashed page is
+  not asked whether it may be closed, so it cannot hold up Quit.
+- A page that closes itself (a script calling close, or a sign-out that ends
+  that way) has its tab opened again on its first page. Call: a tab that
+  stays blank until the hub is restarted is worse than starting the site
+  again. At most three times in ten seconds, so a page that closes as soon
+  as it loads cannot go round for ever.
+- The five buttons beside the tabs are the only things the tab strip can ask
+  for. Anything else it sends is ignored, not treated as one of them.
 - Risk: sites can refuse sign-in from an embedded browser (Google sign-in
   does). The owner signs in to Stripe with a password. If Xero or Stripe
   refuses, that tab falls back to a button that opens the site in the normal
@@ -237,7 +249,16 @@ inside another program's tab, and its browser build cannot reach the Google
 mailbox. Call: "integrated" means:
 
 - The Mail tab starts MailCraft if it is not running (with its control port
-  on) and brings its window forward.
+  on) and brings its window forward. MailCraft is started once: asking again
+  while it is still coming up (a second click, the watcher's own start)
+  waits for the first, for up to twenty seconds, and does not start another.
+- The hub starts MailCraft with the port in its assistant-only mode
+  (`MAILCRAFT_CONTROL_AGENTS_ONLY=1`). Reading, showing an email, marking it
+  read and bringing the window forward work as before, which is all the hub
+  uses. Sending and deleting are put to the owner in MailCraft's window, and
+  writing a file to a named path is refused. Call: the port's key sits in a
+  file any program of the owner's can read, so the port should be able to do
+  no more unasked than the hub needs.
 - On every order in the dashboard, "Open email" shows the website's
   notification email in MailCraft, and "Reply to customer" starts a reply
   there.
@@ -339,6 +360,22 @@ Notification Centre.
   notification; when nothing is left waiting every notification is cleared.
 - **When MailCraft cannot be reached** the last known list and counts stay on
   show and the Dashboard says it is not watching and why.
+- **When MailCraft's list is not the whole inbox.** A list of a named folder
+  is still drawn through the filter and the Gmail category chosen in
+  MailCraft's window, and nothing in the answer says so: with "Flagged" on,
+  every list comes back short or empty. The hub therefore checks, before and
+  after each look, that the list of unread mail holds as many emails as the
+  inbox says are unread. If it holds fewer on two askings running, the look
+  is thrown away, the last known list stays on show, and the Dashboard says
+  MailCraft is showing only part of the inbox. Call: saying "cannot see" is
+  right; showing "nothing waiting" while orders wait is not. MailCraft's
+  total counts a conversation as one email while "Show as Conversations" is
+  on, so when that total is short the hub counts the emails in the list
+  itself (each one inside a conversation or a folded group) before deciding.
+  Lists are asked for at MailCraft's most, 10,000 rows; a sender with more
+  unread mail than that is reported, not cut off. If the inbox has more
+  unread rows than one list carries, they cannot be counted and the hub
+  takes nothing to be missing.
 
 Limits, stated to the owner:
 
@@ -558,11 +595,12 @@ Done so far (2026-12-10):
   owner's "Close it anyway" lets the quit go through, so a stuck page cannot
   keep the hub open. Off the Mac, the window's close button asks pop-up
   windows too.
-- The built hub is driven through 65 scenarios by `npm run test:app`, on
-  Linux: the window and tab strip at every width, the waiting list and
-  counts against a stand-in for MailCraft, the test order, the site tabs
-  (links, pop-up windows, permissions, failed pages, Back and Reload), the
-  Mail tab, and closing and quitting. The site pages are made up and served
+- The built hub is driven through 77 scenarios by `npm run test:app`, on
+  Linux (one of them only runs on a Mac): the window and tab strip at every
+  width, the waiting list and counts against a stand-in for MailCraft, the
+  test order, the site tabs (links, pop-up windows, permissions, failed and
+  crashed pages, pages that close themselves, Back and Reload), the Mail
+  tab, and closing and quitting. The site pages are made up and served
   from inside the test, so no real site, mailbox or sign-in is involved.
   These tests found two faults the unit tests could not (tabs covering the
   Back button on a narrower window, and sites being told they might use

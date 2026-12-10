@@ -332,7 +332,9 @@ describe('readMailbox, when a filter on MailCraft’s window hides part of the i
       if (method === 'mail.list' && params.query === 'is:unread') {
         const total = listed[Math.min(counts, listed.length - 1)] ?? 0;
         counts += 1;
-        return { messages: [], total, rows: total, unsearched: 0 };
+        // As MailCraft does: every row there is, up to the limit asked for.
+        const rows = Array.from({ length: Math.min(total, params.limit as number) }, (_, n) => row(900 + n, 'Something else'));
+        return { messages: rows, total, rows: total, unsearched: 0 };
       }
       if (method === 'mail.list') return { messages, total: messages.length, rows: messages.length, unsearched: 0 };
       if (method === 'mail.get') return { ...messages.find((message) => message.id === params.id), warnings: [] };
@@ -390,6 +392,101 @@ describe('readMailbox, when a filter on MailCraft’s window hides part of the i
       return { messages: [], total: 0, rows: 0, unsearched: 0 };
     };
     await expect(readMailbox(ask, SENDERS)).rejects.toBeInstanceOf(IncompleteReading);
+  });
+});
+
+describe('readMailbox, when MailCraft shows mail as conversations', () => {
+  const QUOTE = 'Quote request: Jane Example (2 items)';
+  const other = (id: number, more: Record<string, unknown> = {}) => row(id, 'About my quote', { from: 'Jane <jane@customer.example>', ...more });
+
+  /**
+   * A MailCraft whose inbox says it holds `inInbox` unread emails, and whose list of them has
+   * `rows`. Its own total is `total`: with "Show as Conversations" on, a conversation counts as one.
+   */
+  function listing(inInbox: number, total: number, rows: unknown[], more: Record<string, unknown> = {}) {
+    const calls: Call[] = [];
+    const ask: Ask = async (method, params = {}) => {
+      calls.push({ method, params });
+      if (method === 'folder.list') return { accounts: [account(1, 2, inInbox)] };
+      if (method === 'mail.list' && params.query === 'is:unread') {
+        return { messages: rows.slice(0, params.limit as number), total, rows: rows.length, unsearched: 0, ...more };
+      }
+      if (method === 'mail.list') return { messages: [row(41, QUOTE)], total: 1, rows: 1, unsearched: 0 };
+      if (method === 'mail.get') return { ...row(41, QUOTE), warnings: [] };
+      return {};
+    };
+    const fullLists = (): Call[] =>
+      calls.filter((call) => call.method === 'mail.list' && call.params.query === 'is:unread' && call.params.limit !== 1);
+    return { ask, calls, fullLists };
+  }
+
+  test('is not misled by a conversation, which MailCraft counts as one however many unread emails it holds', async () => {
+    // Three unread emails: two of them in one conversation, so MailCraft's total says two.
+    const { ask } = listing(3, 2, [other(50, { conversation: [50, 51] }), row(41, QUOTE)]);
+    const reading = await readMailbox(ask, SENDERS);
+    expect(reading.items.map((item) => item.mailId)).toEqual([41]);
+    expect(reading.unreadMail).toBe(3);
+  });
+
+  test('still notices a filter that hides part of the inbox', async () => {
+    const { ask } = listing(4, 2, [other(50, { conversation: [50, 51] }), row(41, QUOTE)]);
+    await expect(readMailbox(ask, SENDERS)).rejects.toThrow('MailCraft is showing only part of the inbox');
+  });
+
+  test('counts every email in a group folded into one row', async () => {
+    const { ask } = listing(5, 2, [other(50, { collapsed: [50, 51, 52, 53], collapsedCount: 4 }), row(41, QUOTE)]);
+    expect((await readMailbox(ask, SENDERS)).unreadMail).toBe(5);
+  });
+
+  test('does not count an email twice when it is listed under a second category', async () => {
+    const { ask } = listing(3, 2, [other(50), other(50, { copy: 1 }), row(41, QUOTE)]);
+    await expect(readMailbox(ask, SENDERS)).rejects.toBeInstanceOf(IncompleteReading);
+  });
+
+  test('counts an email whose row is marked as its first', async () => {
+    const { ask } = listing(3, 2, [other(50, { copy: 0 }), other(51, { copy: 0 }), row(41, QUOTE, { copy: 0 })]);
+    expect((await readMailbox(ask, SENDERS)).unreadMail).toBe(3);
+  });
+
+  test('gives up after asking twice', async () => {
+    const { ask, calls } = listing(4, 2, [other(50, { conversation: [50, 51] }), row(41, QUOTE)]);
+    await expect(readMailbox(ask, SENDERS)).rejects.toBeInstanceOf(IncompleteReading);
+    expect(calls.filter((call) => call.method === 'folder.list')).toHaveLength(2);
+  });
+
+  test('does not count again the emails listed under their open conversation', async () => {
+    const open = [other(50, { conversation: [50, 51], open: true }), other(50, { under: 50, copy: 1 }), other(51, { under: 50 })];
+    const { ask } = listing(4, 2, [...open, row(41, QUOTE)]);
+    await expect(readMailbox(ask, SENDERS)).rejects.toBeInstanceOf(IncompleteReading);
+  });
+
+  test('asks for the whole list only when the count comes up short', async () => {
+    const enough = listing(2, 2, [other(50), row(41, QUOTE)]);
+    await readMailbox(enough.ask, SENDERS);
+    expect(enough.fullLists()).toEqual([]);
+
+    const short = listing(3, 2, [other(50, { conversation: [50, 51] }), row(41, QUOTE)]);
+    await readMailbox(short.ask, SENDERS);
+    // Once before the items are read and once after.
+    expect(short.fullLists().map((call) => call.params)).toEqual([
+      { folder: 2, account: 1, query: 'is:unread', limit: 10_000 },
+      { folder: 2, account: 1, query: 'is:unread', limit: 10_000 },
+    ]);
+  });
+
+  test('when there are more rows than one list carries it cannot count them, and takes nothing to be missing', async () => {
+    const { ask } = listing(30_000, 12_000, [other(50, { conversation: [50, 51] }), row(41, QUOTE)], { rows: 12_000 });
+    expect((await readMailbox(ask, SENDERS)).unreadMail).toBe(30_000);
+  });
+
+  test('does not trust a whole list MailCraft had no time to finish', async () => {
+    const ask: Ask = async (method, params = {}) => {
+      if (method === 'folder.list') return { accounts: [account(1, 2, 3)] };
+      if (params.query === 'is:unread' && params.limit === 1) return { messages: [], total: 2, rows: 2, unsearched: 0 };
+      if (params.query === 'is:unread') return { messages: [other(50, { conversation: [50, 51] }), other(52)], total: 2, rows: 2, unsearched: 4 };
+      return { messages: [], total: 0, rows: 0, unsearched: 0 };
+    };
+    await expect(readMailbox(ask, SENDERS)).rejects.toThrow('had not finished searching');
   });
 });
 

@@ -67,6 +67,26 @@ async function listOf(ask: Ask, inbox: Inbox, query: string, limit: number): Pro
 }
 
 /**
+ * How many unread emails the inbox's list holds, each one counted. Asked only when MailCraft's own
+ * total comes up short, because that total counts a conversation as one email, however many unread
+ * emails are in it, while "Show as Conversations" is on.
+ */
+async function unreadListed(ask: Ask, inbox: Inbox): Promise<number> {
+  const list = await listOf(ask, inbox, 'is:unread', LIST_LIMIT);
+  // More rows than one list carries cannot be counted, so nothing is known to be missing.
+  if (typeof list.rows === 'number' && list.rows > list.messages.length) return Number.POSITIVE_INFINITY;
+  let count = 0;
+  for (const row of list.messages) {
+    if (!isObject(row)) continue;
+    // An email's second row (under another category, or under its open conversation) is not another email.
+    if (row.under !== undefined || (typeof row.copy === 'number' && row.copy > 0)) continue;
+    if (typeof row.collapsedCount === 'number') count += row.collapsedCount;
+    else count += Array.isArray(row.conversation) ? row.conversation.length : 1;
+  }
+  return count;
+}
+
+/**
  * The inboxes, once MailCraft's lists are seen to hold all of their unread mail.
  *
  * A list of a named folder is still drawn through the filter and the category chosen in MailCraft's
@@ -80,7 +100,8 @@ async function inboxesInFull(ask: Ask): Promise<Inbox[]> {
     let short = false;
     for (const inbox of found) {
       const all = await listOf(ask, inbox, 'is:unread', 1);
-      if (typeof all.total === 'number' && all.total < inbox.unread) short = true;
+      if (typeof all.total !== 'number' || all.total >= inbox.unread) continue;
+      if ((await unreadListed(ask, inbox)) < inbox.unread) short = true;
     }
     if (!short) return found;
     if (attempt === 2) throw new IncompleteReading(HIDDEN);

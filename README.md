@@ -23,6 +23,10 @@ Xero, Stripe and Claude as tabs, with MailCraft one click away.
   too busy to answer within five seconds is asked about by name ("Xero is not
   answering").
 - If a page cannot be loaded, the tab says so with a **Try again** link.
+- If a page stops working (its part of the program crashes), the tab says
+  "stopped working" with a **Load it again** link. Anything typed into that
+  page and not saved is lost; the other tabs are not affected.
+- If a page closes itself, its tab opens again on its first page.
   Reload tries the same address again, and Back returns to the page you were
   on before.
 - Sites in the tabs may copy to the clipboard and go full screen. The camera,
@@ -121,6 +125,14 @@ sends out, are not counted.
   items already waiting, it shows one summary instead of one banner each.
 - If MailCraft reports that an email failed its sender checks, the item is
   still listed, marked "sender not verified". Check it before acting on it.
+- The hub sees the inbox through MailCraft's own list. A filter in
+  MailCraft's window (Flagged, Has attachments, To me) hides mail from that
+  list, and so does MailCraft's Gmail Categories layout, which lists one
+  category at a time. While either is on, the Dashboard says "Not watching:
+  MailCraft is showing only part of the inbox" and keeps the last list it
+  had, rather than showing nothing waiting. Switch it off and the hub
+  carries on at its next look. The Unread filter, "Show as Conversations",
+  sorting and folded groups make no difference.
 
 What it needs:
 
@@ -188,6 +200,13 @@ port on (port 7991, or `SLINGIN_HUB_MAILCRAFT_PORT`). That port is how the hub
 brings MailCraft's window to the front, reads which emails are unread, and
 opens an email for you. It only accepts connections from this Mac.
 
+The hub starts MailCraft with the port in its narrower, assistant-only mode
+(`MAILCRAFT_CONTROL_AGENTS_ONLY=1`). In that mode a program using the port can
+read mail, show an email and mark it read, which is all the hub does.
+Sending and deleting are put to you in MailCraft's window first, and saving
+files to a place the program names is refused. MailCraft is started once,
+however many times it is asked for while it is still coming up.
+
 If MailCraft was already open, started from the Dock, the hub cannot use the
 port: the Mail tab still switches you to MailCraft, but the hub cannot count
 new mail or notify you. Quit MailCraft and open it from the hub. The Dashboard
@@ -246,8 +265,8 @@ npm run build      # bundles into dist/
   email (`connectors.ts`). Real connections implement the same three
   interfaces. `test-order.ts` is the practice run.
 - `src/main/shell-rules.ts`: window, pop-up, permission and closing rules.
-- `src/main/error-page.ts`: the "could not be loaded" page, and what Back
-  and Reload do around it.
+- `src/main/error-page.ts`: the "could not be loaded" and "stopped working"
+  pages, and what Back and Reload do around them.
 - `src/main/main.ts`: the window.
 - `tests/app/`: the scenarios that drive the real hub. `hub.ts` starts the
   built hub with its own empty profile, serves made-up pages in place of

@@ -19,6 +19,7 @@ import {
 import {
   APP_NAME,
   CHANNELS,
+  isNavAction,
   type HubState,
   type MailcraftStatus,
   type NavAction,
@@ -801,7 +802,7 @@ if (!app.requestSingleInstanceLock()) {
     if (fromOwnPage(event.sender) && typeof id === 'string') selectTab(id);
   });
   ipcMain.on(CHANNELS.nav, (event, action: unknown) => {
-    if (fromOwnPage(event.sender) && typeof action === 'string') navigate(action as NavAction);
+    if (fromOwnPage(event.sender) && isNavAction(action)) navigate(action);
   });
   ipcMain.handle(CHANNELS.openMailcraft, (event) => (fromOwnPage(event.sender) ? showMailcraft() : undefined));
   ipcMain.handle(CHANNELS.getNotices, (event) => (fromOwnPage(event.sender) ? noticesFor(watcher.snapshot) : undefined));

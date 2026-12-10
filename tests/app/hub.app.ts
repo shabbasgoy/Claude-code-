@@ -588,6 +588,19 @@ describe('the site tabs', () => {
     await eventually(async () => expect(await hub.opened()).toEqual(['https://slingin.com.au/contact']));
   });
 
+  test('a request that is not one of the five page buttons does nothing', async () => {
+    await start();
+    const website = await hub.openTab('website');
+    const chrome = await hub.chrome();
+    await chrome.evaluate(() => {
+      const send = window.hub.nav as (action: string) => void;
+      for (const action of ['sideways', 'External', '']) send(action);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await hub.opened()).toEqual([]);
+    expect(await where(website)).toBe('slingin.com.au/');
+  });
+
   test('a page cannot flood the normal browser, and the owner can still use "Open in browser"', async () => {
     await start();
     const website = await hub.openTab('website');

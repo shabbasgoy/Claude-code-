@@ -26,7 +26,13 @@ export function badgeText(count: number): string {
   return count > 99 ? '99+' : String(Math.floor(count));
 }
 
-export type NavAction = 'back' | 'forward' | 'reload' | 'home' | 'external';
+const NAV_ACTIONS = ['back', 'forward', 'reload', 'home', 'external'] as const;
+export type NavAction = (typeof NAV_ACTIONS)[number];
+
+/** Whether a request from a page names one of the five buttons beside the tabs. */
+export function isNavAction(value: unknown): value is NavAction {
+  return (NAV_ACTIONS as readonly unknown[]).includes(value);
+}
 
 export type MailcraftStatus =
   | { state: 'opening' }
