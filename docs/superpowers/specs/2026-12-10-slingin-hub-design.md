@@ -1,7 +1,7 @@
 # Slingin Hub: design
 
 Date: 2026-12-10
-Status: awaiting owner approval
+Status: shell built; engine and dashboard not started; open items in section 10 unanswered
 
 This repository is public. Nothing in it may contain customer names,
 addresses, prices, supplier costs, keys or tokens. Examples below use
@@ -190,8 +190,9 @@ Three parts, each usable and testable without the others:
 - Dashboard. The hub's own screens, drawn from the engine's records, with
   buttons that call the engine's actions.
 
-Build order: engine first (it is where the time is saved and it can be proven
-with tests and Xero's demo company), then shell, then dashboard.
+Build order: the owner asked for the window with all the programs in it
+first, so the shell was built first (done, see the README). The engine is
+next, then the dashboard's order list.
 
 ### 6.2 Tabs
 
