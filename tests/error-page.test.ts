@@ -98,6 +98,9 @@ describe('retryPlace', () => {
   test('the failed address just beneath its error page', () => {
     expect(retryPlace([A, GONE, OOPS], 2, GONE)).toBe(1);
   });
+  test('the failed address beneath, even when it was the tab’s very first page', () => {
+    expect(retryPlace([GONE, OOPS], 1, GONE)).toBe(0);
+  });
   test('nowhere when the page beneath is some other address', () => {
     expect(retryPlace([A, OOPS], 1, GONE)).toBe(-1);
   });

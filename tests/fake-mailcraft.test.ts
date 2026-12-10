@@ -50,12 +50,17 @@ describe('the stand-in mail program', () => {
     const wrong = callControl({ port: fake.port, key: 'not-the-key', method: 'folder.list', timeoutMs: 2000 });
     await expect(wrong).rejects.toThrow(ControlError);
     expect(fake.calls).toEqual([]);
+    expect(fake.received).toHaveLength(1);
+    expect(fake.received.join('\n')).not.toContain('not-the-key');
   });
 
   test('when it cannot prove itself the real client stops before sending the key', async () => {
     fake.proves = false;
     await expect(ask('folder.list')).rejects.toThrow('could not prove it is MailCraft');
     expect(fake.calls).toEqual([]);
+    // Not even on the line that asks for the proof.
+    expect(fake.received).toHaveLength(1);
+    expect(fake.received.join('\n')).not.toContain(fake.key);
   });
 
   test('once stopped, the client reports that nothing is running', async () => {
@@ -70,6 +75,19 @@ describe('the stand-in mail program', () => {
       ['quote', 1, false],
       ['quote', 5, true],
     ]);
+  });
+
+  test('with a filter on its window, the real mailbox reader says so rather than report nothing waiting', async () => {
+    fake.flaggedOnly = true;
+    await expect(readMailbox(ask, SENDERS)).rejects.toThrow('showing only part of the inbox');
+  });
+
+  test('a list says how many emails there are in all, however few the limit let through', async () => {
+    await expect(ask('mail.list', { folder: 10, account: 1, query: 'is:unread', limit: 1 })).resolves.toMatchObject({
+      total: 4,
+      rows: 4,
+      unsearched: 0,
+    });
   });
 
   test('a search by sender also returns a look-alike display name, as a real search would', async () => {

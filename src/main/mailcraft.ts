@@ -8,6 +8,7 @@
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createConnection, type Socket } from 'node:net';
+import { StringDecoder } from 'node:string_decoder';
 import nodePath from 'node:path';
 
 export const DEFAULT_CONTROL_PORT = 7991;
@@ -97,8 +98,10 @@ function lineReader(socket: Socket): () => Promise<string> {
       w.reject(failure);
     }
   };
+  // A long answer arrives in pieces, and a piece can end part-way through a letter.
+  const decoder = new StringDecoder('utf8');
   socket.on('data', (chunk: Buffer) => {
-    buffer += chunk.toString('utf8');
+    buffer += decoder.write(chunk);
     pump();
   });
   const fail = (e: Error): void => {
@@ -119,11 +122,14 @@ function lineReader(socket: Socket): () => Promise<string> {
 }
 
 function parseReply(line: string): Reply {
+  let reply: unknown;
   try {
-    return JSON.parse(line) as Reply;
+    reply = JSON.parse(line);
   } catch {
-    throw new ControlError('MailCraft sent an answer that could not be read');
+    reply = undefined;
   }
+  if (typeof reply !== 'object' || reply === null) throw new ControlError('MailCraft sent an answer that could not be read');
+  return reply as Reply;
 }
 
 /**

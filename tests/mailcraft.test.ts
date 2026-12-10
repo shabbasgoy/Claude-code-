@@ -80,6 +80,8 @@ async function fakeMailcraft(
     reply?: (req: Record<string, unknown>) => object;
     /** The exact text to send back when asked for proof, in place of an honest answer. */
     answerChallenge?: (nonce: string) => string;
+    /** How an honest answer is put on the wire, in place of sending it whole. */
+    write?: (socket: Socket, text: string) => void;
   } = {},
 ): Promise<Fake> {
   const received: Array<Record<string, unknown>> = [];
@@ -109,7 +111,9 @@ async function fakeMailcraft(
         } else {
           res = opts.reply ? { id: req.id, ...opts.reply(req) } : { id: req.id, ok: true, result: {} };
         }
-        socket.write(`${JSON.stringify(res)}\n`);
+        const text = `${JSON.stringify(res)}\n`;
+        if (opts.write) opts.write(socket, text);
+        else socket.write(text);
       }
     });
   });
@@ -297,4 +301,33 @@ describe('callControl, line by line', () => {
 
 test('MailCraft is looked for on port 7991 unless the owner names another', () => {
   expect(DEFAULT_CONTROL_PORT).toBe(7991);
+});
+
+describe('callControl, when an answer arrives in pieces', () => {
+  /** Sends a line in two parts, cut one byte into its first letter that takes more than one byte. */
+  const cutInsideALetter = (socket: Socket, text: string): void => {
+    const bytes = Buffer.from(text, 'utf8');
+    const cut = bytes.findIndex((byte) => byte >= 0xc0) + 1;
+    if (cut === 0) {
+      socket.write(bytes);
+      return;
+    }
+    socket.write(bytes.subarray(0, cut));
+    setTimeout(() => socket.write(bytes.subarray(cut)), 40);
+  };
+
+  test.each([
+    ['the dash in an order’s subject', 'NEW ORDER SL-1000 — $110.00 — John Sample'],
+    ['an accented letter in a customer’s name', 'Quote request: Zoë Example (2 items)'],
+  ])('puts %s back together when it is split between two pieces', async (_what, subject) => {
+    fake = await fakeMailcraft({ reply: () => ({ ok: true, result: { subject } }), write: cutInsideALetter });
+    await expect(callControl({ port: fake.port, key: KEY, method: 'mail.get' })).resolves.toEqual({ subject });
+  });
+
+  test('takes an answer that is not an object for one it cannot read', async () => {
+    fake = await fakeMailcraft({ answerChallenge: () => 'null\n' });
+    const failure = await callControl({ port: fake.port, key: KEY, method: 'app.status' }).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ControlError);
+    expect((failure as Error).message).toBe('MailCraft sent an answer that could not be read');
+  });
 });

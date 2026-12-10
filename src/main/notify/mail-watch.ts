@@ -11,13 +11,20 @@ export interface MailboxReading {
   unreadMail: number;
 }
 
-/** The mail program ran out of time searching, so its list may be short. */
+/**
+ * The mail program's lists may not hold everything: it ran out of time searching, a filter on its
+ * window hides part of the inbox, or there is more than one list can carry.
+ */
 export class IncompleteReading extends Error {
   override name = 'IncompleteReading';
 }
 
-/** The most rows asked for from one inbox in one look. */
-const LIST_LIMIT = 200;
+/** The most rows MailCraft gives in one list, however many are asked for. */
+const LIST_LIMIT = 10_000;
+
+const HIDDEN =
+  'MailCraft is showing only part of the inbox (a filter or a category is switched on in its window), so the hub cannot see all the unread mail';
+const TOO_MANY = 'MailCraft has more unread mail from one sender than it can list';
 
 interface Inbox {
   folder: number;
@@ -45,6 +52,39 @@ function inboxes(folderList: unknown): Inbox[] {
     }
   }
   return found;
+}
+
+/** One list of an inbox's messages, refused when it is not a list or the search behind it was not finished. */
+async function listOf(ask: Ask, inbox: Inbox, query: string, limit: number): Promise<Json & { messages: unknown[] }> {
+  const list = await ask('mail.list', { folder: inbox.folder, account: inbox.account, query, limit });
+  if (!isObject(list) || !Array.isArray(list.messages)) {
+    throw new Error('MailCraft sent a message list the hub cannot read');
+  }
+  if (typeof list.unsearched === 'number' && list.unsearched > 0) {
+    throw new IncompleteReading('MailCraft had not finished searching the inbox');
+  }
+  return list as Json & { messages: unknown[] };
+}
+
+/**
+ * The inboxes, once MailCraft's lists are seen to hold all of their unread mail.
+ *
+ * A list of a named folder is still drawn through the filter and the category chosen in MailCraft's
+ * window, so with "Flagged" switched on every list comes back short or empty, and nothing in it
+ * says so. What gives it away is that the lists then hold fewer unread emails than the inbox
+ * counts. An email read between the two questions would look the same, so they are asked twice.
+ */
+async function inboxesInFull(ask: Ask): Promise<Inbox[]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const found = inboxes(await ask('folder.list', {}));
+    let short = false;
+    for (const inbox of found) {
+      const all = await listOf(ask, inbox, 'is:unread', 1);
+      if (typeof all.total === 'number' && all.total < inbox.unread) short = true;
+    }
+    if (!short) return found;
+    if (attempt === 2) throw new IncompleteReading(HIDDEN);
+  }
 }
 
 function summary(value: unknown): MailSummary | null {
@@ -79,7 +119,7 @@ export async function readMailbox(
   senders: Senders,
   checked: Map<string, boolean> = new Map(),
 ): Promise<MailboxReading> {
-  const found = inboxes(await ask('folder.list', {}));
+  const found = await inboxesInFull(ask);
   const items = new Map<string, HubItem>();
   const looked = new Set<number>();
 
@@ -96,23 +136,18 @@ export async function readMailbox(
 
   for (const inbox of found) {
     for (const sender of allSenders(senders)) {
-      const list = await ask('mail.list', {
-        folder: inbox.folder,
-        account: inbox.account,
-        query: `is:unread from:${sender}`,
-        limit: LIST_LIMIT,
-      });
-      if (!isObject(list) || !Array.isArray(list.messages)) {
-        throw new Error('MailCraft sent a message list the hub cannot read');
-      }
-      if (typeof list.unsearched === 'number' && list.unsearched > 0) {
-        throw new IncompleteReading('MailCraft had not finished searching the inbox');
-      }
-      const rows: unknown[] = list.messages;
+      const list = await listOf(ask, inbox, `is:unread from:${sender}`, LIST_LIMIT);
+      const rows = list.messages;
+      // MailCraft says how many rows there are, and gives no more of them than the limit.
+      if (typeof list.rows === 'number' && list.rows > rows.length) throw new IncompleteReading(TOO_MANY);
       for (const row of rows) consider(summary(row));
       // A conversation (or a folded group) is one row that stands for several messages.
       for (const row of rows) {
         if (!isObject(row)) continue;
+        // A folded group names no more of its messages than the limit either.
+        if (typeof row.collapsedCount === 'number' && row.collapsedCount > numbers(row.collapsed).length) {
+          throw new IncompleteReading(TOO_MANY);
+        }
         for (const id of [...numbers(row.conversation), ...numbers(row.collapsed)]) {
           if (looked.has(id)) continue;
           const message = await ask('mail.get', { id });
@@ -121,6 +156,9 @@ export async function readMailbox(
       }
     }
   }
+
+  // A filter switched on while the lists were being read would have cut them short.
+  await inboxesInFull(ask);
 
   for (const item of items.values()) {
     if (!checked.has(item.key) && item.mailId !== undefined) {

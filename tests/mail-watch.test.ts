@@ -39,6 +39,10 @@ function fakeMailcraft(answers: Answers): { ask: Ask; calls: Call[] } {
   return { ask, calls };
 }
 
+/** The requests for one sender's unread mail, as distinct from the counts of all unread mail. */
+const bySender = (calls: Call[]): Call[] =>
+  calls.filter((call) => call.method === 'mail.list' && String(call.params.query).includes('from:'));
+
 const account = (id: number, inboxId: number, unread: number) => ({
   id,
   kind: 'local',
@@ -73,9 +77,9 @@ describe('readMailbox', () => {
   test('asks each inbox for unread mail from the website, in a way that leaves the window alone', async () => {
     const { ask, calls } = fakeMailcraft({ folders: { accounts: [account(1, 2, 4), account(10, 11, 2)] } });
     await readMailbox(ask, SENDERS);
-    expect(calls.filter((call) => call.method === 'mail.list').map((call) => call.params)).toEqual([
-      { folder: 2, account: 1, query: 'is:unread from:orders@shop.example', limit: 200 },
-      { folder: 11, account: 10, query: 'is:unread from:orders@shop.example', limit: 200 },
+    expect(bySender(calls).map((call) => call.params)).toEqual([
+      { folder: 2, account: 1, query: 'is:unread from:orders@shop.example', limit: 10_000 },
+      { folder: 11, account: 10, query: 'is:unread from:orders@shop.example', limit: 10_000 },
     ]);
   });
 
@@ -137,13 +141,13 @@ describe('readMailbox', () => {
   test('reads a mailbox with no accounts as nothing waiting', async () => {
     const { ask, calls } = fakeMailcraft({ folders: { accounts: [] } });
     expect(await readMailbox(ask, SENDERS)).toEqual({ items: [], unreadMail: 0 });
-    expect(calls.map((call) => call.method)).toEqual(['folder.list']);
+    expect([...new Set(calls.map((call) => call.method))]).toEqual(['folder.list']);
   });
 
   test('asks about the payments and accounts services as well as the website', async () => {
     const { ask, calls } = fakeMailcraft({ folders: { accounts: [account(1, 2, 0)] } });
     await readMailbox(ask, ALL_SENDERS);
-    expect(calls.filter((call) => call.method === 'mail.list').map((call) => call.params.query)).toEqual([
+    expect(bySender(calls).map((call) => call.params.query)).toEqual([
       'is:unread from:orders@shop.example',
       'is:unread from:notifications@payments.example',
       'is:unread from:messaging-service@books.example',
@@ -252,7 +256,7 @@ describe('readMailbox, when MailCraft answers in a shape it does not know', () =
     });
     // An inbox that gives no count of its unread mail adds nothing to the total.
     expect((await readMailbox(ask, SENDERS)).unreadMail).toBe(2);
-    expect(calls.filter((call) => call.method === 'mail.list').map((call) => [call.params.account, call.params.folder])).toEqual([
+    expect(bySender(calls).map((call) => [call.params.account, call.params.folder])).toEqual([
       [4, 6],
       [4, 7],
     ]);
@@ -304,5 +308,126 @@ describe('readMailbox, when MailCraft answers in a shape it does not know', () =
     const { items } = await readMailbox(ask, SENDERS);
     expect(items).toHaveLength(1);
     expect(items[0]?.unverified).toBeUndefined();
+  });
+});
+
+describe('readMailbox, when a filter on MailCraft’s window hides part of the inbox', () => {
+  const QUOTE = 'Quote request: Jane Example (2 items)';
+
+  /**
+   * A MailCraft whose inbox says it holds `inInbox` unread emails while its lists hold `listed`
+   * of them. Each is a list of answers, one per time of asking, the last one repeated.
+   */
+  function windowShowing(inInbox: number[], listed: number[], messages: Array<{ id: number }> = []) {
+    const calls: Call[] = [];
+    let folderLooks = 0;
+    let counts = 0;
+    const ask: Ask = async (method, params = {}) => {
+      calls.push({ method, params });
+      if (method === 'folder.list') {
+        const unread = inInbox[Math.min(folderLooks, inInbox.length - 1)] ?? 0;
+        folderLooks += 1;
+        return { accounts: [account(1, 2, unread)] };
+      }
+      if (method === 'mail.list' && params.query === 'is:unread') {
+        const total = listed[Math.min(counts, listed.length - 1)] ?? 0;
+        counts += 1;
+        return { messages: [], total, rows: total, unsearched: 0 };
+      }
+      if (method === 'mail.list') return { messages, total: messages.length, rows: messages.length, unsearched: 0 };
+      if (method === 'mail.get') return { ...messages.find((message) => message.id === params.id), warnings: [] };
+      return {};
+    };
+    return { ask, calls };
+  }
+
+  test('does not take a list the filter emptied for an inbox with nothing waiting', async () => {
+    const { ask } = windowShowing([3], [0]);
+    await expect(readMailbox(ask, SENDERS)).rejects.toBeInstanceOf(IncompleteReading);
+  });
+
+  test('says what is in the way', async () => {
+    const { ask } = windowShowing([3], [1]);
+    await expect(readMailbox(ask, SENDERS)).rejects.toThrow('MailCraft is showing only part of the inbox');
+  });
+
+  test('reads as usual when every unread email is listed', async () => {
+    const { ask } = windowShowing([3], [3], [row(41, QUOTE)]);
+    const reading = await readMailbox(ask, SENDERS);
+    expect(reading.items.map((item) => item.mailId)).toEqual([41]);
+    expect(reading.unreadMail).toBe(3);
+  });
+
+  test('finds out by asking only for a count, and leaves the window alone', async () => {
+    const { ask, calls } = windowShowing([3], [3]);
+    await readMailbox(ask, SENDERS);
+    const counts = calls.filter((call) => call.method === 'mail.list' && call.params.query === 'is:unread');
+    expect(counts[0]?.params).toEqual({ folder: 2, account: 1, query: 'is:unread', limit: 1 });
+    expect(calls.map((call) => call.method).filter((method) => method !== 'folder.list' && method !== 'mail.list')).toEqual([]);
+  });
+
+  test('is not troubled when more is listed than the inbox said, as when an email has just arrived', async () => {
+    const { ask } = windowShowing([3], [4]);
+    await expect(readMailbox(ask, SENDERS)).resolves.toMatchObject({ items: [] });
+  });
+
+  test('looks once more before saying so, in case an email was read in that moment', async () => {
+    // First the inbox says 3 and the list holds 2; asked again, both say 2.
+    const { ask } = windowShowing([3, 2], [2]);
+    expect((await readMailbox(ask, SENDERS)).unreadMail).toBe(2);
+  });
+
+  test('notices a filter that was switched on while it was reading', async () => {
+    // Everything is listed before the items are read, and nothing after.
+    const { ask } = windowShowing([3], [3, 0]);
+    await expect(readMailbox(ask, SENDERS)).rejects.toBeInstanceOf(IncompleteReading);
+  });
+
+  test('does not trust a count MailCraft had no time to finish', async () => {
+    const ask: Ask = async (method, params = {}) => {
+      if (method === 'folder.list') return { accounts: [account(1, 2, 3)] };
+      if (params.query === 'is:unread') return { messages: [], total: 3, rows: 3, unsearched: 5 };
+      return { messages: [], total: 0, rows: 0, unsearched: 0 };
+    };
+    await expect(readMailbox(ask, SENDERS)).rejects.toBeInstanceOf(IncompleteReading);
+  });
+});
+
+describe('readMailbox, when one sender has more unread mail than a list will hold', () => {
+  const QUOTE = 'Quote request: Jane Example (2 items)';
+
+  test('asks for as many rows as MailCraft will give', async () => {
+    const { ask, calls } = fakeMailcraft({ folders: { accounts: [account(1, 2, 4)] } });
+    await readMailbox(ask, SENDERS);
+    const lists = calls.filter((call) => call.method === 'mail.list' && String(call.params.query).includes('from:'));
+    expect(lists.map((call) => call.params.limit)).toEqual([10_000]);
+  });
+
+  test('does not trust a list that MailCraft says is shorter than what there is', async () => {
+    const { ask } = fakeMailcraft(oneInbox([row(41, QUOTE), row(42, QUOTE)], { rows: 3, total: 3 }));
+    const failure = await readMailbox(ask, SENDERS).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(IncompleteReading);
+    expect((failure as Error).message).toContain('more unread mail from one sender than it can list');
+  });
+
+  test('trusts a list that holds every row MailCraft says there is', async () => {
+    const { ask } = fakeMailcraft(oneInbox([row(41, QUOTE), row(42, QUOTE)], { rows: 2, total: 2 }));
+    expect((await readMailbox(ask, SENDERS)).items).toHaveLength(2);
+  });
+
+  test('does not trust a group folded into one row when only some of its emails are named', async () => {
+    const { ask } = fakeMailcraft({
+      ...oneInbox([row(41, QUOTE, { collapsed: [41, 42], collapsedCount: 3 })]),
+      messages: { 41: row(41, QUOTE), 42: row(42, QUOTE) },
+    });
+    await expect(readMailbox(ask, SENDERS)).rejects.toBeInstanceOf(IncompleteReading);
+  });
+
+  test('reads a folded group whose emails are all named', async () => {
+    const { ask } = fakeMailcraft({
+      ...oneInbox([row(41, QUOTE, { collapsed: [41, 42], collapsedCount: 2 })]),
+      messages: { 41: row(41, QUOTE), 42: row(42, QUOTE) },
+    });
+    expect((await readMailbox(ask, SENDERS)).items.map((item) => item.mailId).sort()).toEqual([41, 42]);
   });
 });

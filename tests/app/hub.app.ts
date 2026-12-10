@@ -349,7 +349,24 @@ describe('what is waiting', () => {
     expect(line.openButtonShown).toBe(false);
     expect(hub.fake.challenges).toBeGreaterThan(0);
     expect(hub.fake.calls).toEqual([]);
+    // Not even on the lines that asked for the proof.
+    expect(hub.fake.received.join('\n')).not.toContain(hub.fake.key);
     expect(await hub.waiting()).toEqual([]);
+  });
+
+  test('a filter left on in MailCraft’s window does not empty the list: the hub says it cannot see the whole inbox', async () => {
+    await start({ mails: mailbox() });
+    await eventually(async () => expect((await hub.waiting()).length).toBe(5));
+    const counts = await hub.badges();
+    hub.fake.flaggedOnly = true;
+
+    await eventually(async () => expect((await hub.watchLine()).text).toContain('showing only part of the inbox'), ONE_LOOK);
+    expect((await hub.waiting()).length).toBe(5);
+    expect(await hub.badges()).toEqual(counts);
+
+    hub.fake.flaggedOnly = false;
+    await eventually(async () => expect((await hub.watchLine()).state).toBe('watching'), ONE_LOOK);
+    expect((await hub.waiting()).length).toBe(5);
   });
 
   test('while MailCraft is still searching, the hub does not trust a list that may be short', async () => {

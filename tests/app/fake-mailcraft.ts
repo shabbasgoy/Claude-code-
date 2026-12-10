@@ -38,12 +38,19 @@ export class FakeMailcraft {
   readonly key = randomBytes(24).toString('hex');
   /** Every request received after the opening challenge, oldest first. */
   readonly calls: FakeCall[] = [];
+  /** Every line a client sent, the opening challenge included, exactly as it arrived. */
+  readonly received: string[] = [];
   /** How many times a client asked the port to prove itself. */
   challenges = 0;
   /** When false the port cannot prove it holds the key, like some other program sitting on it. */
   proves = true;
   /** When true the search has not finished, as MailCraft reports while it is still indexing. */
   stillSearching = false;
+  /**
+   * When true the owner has the "Flagged" filter on in MailCraft's window. As in the real program,
+   * every list is then drawn through it, and none of the made-up mail is flagged.
+   */
+  flaggedOnly = false;
   private server: Server | undefined;
   private readonly sockets = new Set<Socket>();
   private boundPort = 0;
@@ -111,6 +118,7 @@ export class FakeMailcraft {
   }
 
   private answer(line: string): Json {
+    this.received.push(line);
     let request: Json;
     try {
       request = JSON.parse(line) as Json;
@@ -163,12 +171,15 @@ export class FakeMailcraft {
         const unreadOnly = /(^|\s)is:unread(\s|$)/.test(query);
         // Like a real search, `from:` matches anywhere in the From line, display name included.
         const from = /(?:^|\s)from:(\S+)/.exec(query)?.[1]?.toLowerCase();
-        const limit = typeof params.limit === 'number' ? params.limit : 50;
-        const messages = this.mails
-          .filter((mail) => (!unreadOnly || !mail.read) && (!from || mail.from.toLowerCase().includes(from)))
+        const limit = typeof params.limit === 'number' ? params.limit : 200;
+        const listed = this.flaggedOnly
+          ? []
+          : this.mails.filter((mail) => (!unreadOnly || !mail.read) && (!from || mail.from.toLowerCase().includes(from)));
+        const messages = listed
           .slice(0, limit)
           .map(({ id, from: sender, subject, read, received }) => ({ id, from: sender, subject, read, received }));
-        return this.stillSearching ? { messages, unsearched: 1 } : { messages };
+        // Like the real program: how many there are in all, however few the limit let through.
+        return { messages, total: listed.length, rows: listed.length, unsearched: this.stillSearching ? 1 : 0 };
       }
       case 'mail.get': {
         const mail = this.find(params.id);
