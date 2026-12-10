@@ -1,5 +1,11 @@
 {
   "extraKnownMarketplaces": {
+    "claude-plugins-official": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/claude-plugins-official"
+      }
+    },
     "thedotmack": {
       "source": {
         "source": "github",
@@ -8,7 +14,8 @@
     }
   },
   "enabledPlugins": {
-    "claude-mem@thedotmack": true
+    "claude-mem@thedotmack": true,
+    "typescript-lsp@claude-plugins-official": true
   },
   "enabledMcpjsonServers": ["codegraph"],
   "hooks": {
@@ -28,6 +35,11 @@
           {
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/install-rtk.sh\"",
+            "timeout": 180
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/install-typescript-lsp.sh\"",
             "timeout": 180
           }
         ]
