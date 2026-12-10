@@ -13,6 +13,17 @@ export function hostBelongsTo(host: string, hosts: readonly string[]): boolean {
   return hosts.some((d) => h === d || h.endsWith(`.${d}`));
 }
 
+/** Whether a page's origin, as the browser reports it (`https://go.xero.com`), is one of the service's own encrypted pages. */
+export function originBelongsTo(service: ServiceHosts, origin: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === 'https:' && hostBelongsTo(parsed.hostname, service.hosts);
+}
+
 type Kind = 'own' | 'other-site' | 'mail' | 'blank' | 'refused';
 
 function classify(service: ServiceHosts, url: string): Kind {
@@ -24,6 +35,9 @@ function classify(service: ServiceHosts, url: string): Kind {
   }
   if (parsed.protocol === 'mailto:') return 'mail';
   if (parsed.href === 'about:blank') return 'blank';
+  // A document the page made itself (a PDF, a print preview). Its address names the site that made it,
+  // and only the service's own pages may show one; it means nothing to the normal browser.
+  if (parsed.protocol === 'blob:') return originBelongsTo(service, parsed.origin) ? 'own' : 'refused';
   const own = hostBelongsTo(parsed.hostname, service.hosts);
   if (parsed.protocol === 'https:') return own ? 'own' : 'other-site';
   // Plain http is fine for somebody else's site in the normal browser, never for a signed-in tab.

@@ -1,27 +1,107 @@
 import { describe, expect, test } from 'vitest';
-import { errorPageUrl, isErrorPage } from '../src/main/error-page';
+import { backFrom, callsForErrorPage, errorPageUrl, isErrorPage, stalePages } from '../src/main/error-page';
 
 function decode(url: string): string {
   return decodeURIComponent(url.replace(/^data:text\/html;charset=utf-8,/, ''));
 }
 
+const FIRST = 'https://go.xero.com/';
+const failed = (address: string): string => errorPageUrl('Xero', address, 'ERR_FAILED', FIRST);
+
 describe('errorPageUrl', () => {
   test('names the tab and gives a link to try the address again', () => {
-    const html = decode(errorPageUrl('Xero', 'https://go.xero.com/', 'ERR_INTERNET_DISCONNECTED'));
+    const html = decode(errorPageUrl('Xero', 'https://go.xero.com/', 'ERR_INTERNET_DISCONNECTED', FIRST));
     expect(html).toContain('Xero');
     expect(html).toContain('<a href="https://go.xero.com/">Try again</a>');
     expect(html).toContain('ERR_INTERNET_DISCONNECTED');
   });
   test('cannot be made to run markup hidden in an address', () => {
-    const html = decode(errorPageUrl('Xero', 'https://go.xero.com/"><script>alert(1)</script>', 'x<b>'));
+    const html = decode(errorPageUrl('Xero', 'https://go.xero.com/"><script>alert(1)</script>', 'x<b>', FIRST));
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('<b>');
   });
 });
 
+describe('errorPageUrl with an address too long to carry', () => {
+  // Chromium refuses any address over two million characters, and "&" grows ninefold inside the page's own address.
+  const tooLong = `https://go.xero.com/broken?${'&'.repeat(240_000)}`;
+  test('stays far inside the length a page address may have', () => {
+    expect(failed(tooLong).length).toBeLessThan(10_000);
+  });
+  test('offers the tab’s first page to try instead', () => {
+    const html = decode(errorPageUrl('Xero', tooLong, 'ERR_FAILED', 'https://go.xero.com/start'));
+    expect(html).toContain('<a href="https://go.xero.com/start">Try again</a>');
+  });
+  test('still carries a long but ordinary address in full', () => {
+    const long = `https://go.xero.com/report?${'a=1&'.repeat(2_000)}`;
+    expect(decode(failed(long))).toContain(`<a href="${long.replace(/&/g, '&amp;')}">Try again</a>`);
+    expect(failed(long).length).toBeLessThan(200_000);
+  });
+});
+
+describe('callsForErrorPage', () => {
+  test('a page that failed to load is replaced', () => {
+    expect(callsForErrorPage(-106, true, 'https://go.xero.com/')).toBe(true);
+  });
+  test('a frame inside the page is the page’s own business', () => {
+    expect(callsForErrorPage(-106, false, 'https://go.xero.com/')).toBe(false);
+  });
+  test('a load the page itself replaced is not a failure', () => {
+    expect(callsForErrorPage(-3, true, 'https://go.xero.com/')).toBe(false);
+  });
+  test('the error page’s own failure is never answered with another error page', () => {
+    expect(callsForErrorPage(-300, true, failed('https://go.xero.com/'))).toBe(false);
+  });
+});
+
+describe('backFrom', () => {
+  const A = 'https://go.xero.com/a';
+  const B = 'https://go.xero.com/b';
+  const GONE = 'https://go.xero.com/gone';
+  const OOPS = failed(GONE);
+  test('from an ordinary page, the page before it', () => {
+    expect(backFrom([A, B], 1)).toBe(0);
+  });
+  test('from the first page, nowhere', () => {
+    expect(backFrom([A, B], 0)).toBe(-1);
+  });
+  test('from the error page, the page before the address that failed', () => {
+    expect(backFrom([A, B, GONE, OOPS], 3)).toBe(1);
+  });
+  test('nowhere, when the address that failed was the first', () => {
+    expect(backFrom([GONE, OOPS], 1)).toBe(-1);
+  });
+  test('passes over an older failure on the way', () => {
+    expect(backFrom([A, GONE, OOPS, GONE, OOPS], 4)).toBe(0);
+    expect(backFrom([A, GONE, OOPS, B], 3)).toBe(0);
+  });
+  test('nowhere, when there is nothing but failures behind', () => {
+    expect(backFrom([GONE, OOPS, GONE, OOPS], 3)).toBe(-1);
+  });
+  test('nowhere for a history it cannot make sense of', () => {
+    expect(backFrom([], 0)).toBe(-1);
+    expect(backFrom([A], 5)).toBe(-1);
+  });
+});
+
+describe('stalePages', () => {
+  const A = 'https://go.xero.com/a';
+  const GONE = 'https://go.xero.com/gone';
+  const OOPS = failed(GONE);
+  test('finds the error pages left behind, last first, so they can be removed in that order', () => {
+    expect(stalePages([A, OOPS, GONE, OOPS], 2)).toEqual([3, 1]);
+  });
+  test('never the page on show', () => {
+    expect(stalePages([A, GONE, OOPS], 2)).toEqual([]);
+  });
+  test('nothing when there are none', () => {
+    expect(stalePages([A, GONE], 1)).toEqual([]);
+  });
+});
+
 describe('isErrorPage', () => {
   test('knows its own page', () => {
-    expect(isErrorPage(errorPageUrl('Xero', 'https://go.xero.com/', 'ERR_FAILED'))).toBe(true);
+    expect(isErrorPage(errorPageUrl('Xero', 'https://go.xero.com/', 'ERR_FAILED', FIRST))).toBe(true);
   });
   test('does not take a site for it', () => {
     expect(isErrorPage('https://go.xero.com/')).toBe(false);

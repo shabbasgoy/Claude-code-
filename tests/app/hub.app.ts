@@ -9,7 +9,7 @@
  * Run with: npm run test:app   (on Linux without a screen: xvfb-run -a npm run test:app)
  */
 import { afterEach, describe, expect, test } from 'vitest';
-import type { Page } from 'playwright-core';
+import type { Frame, Page } from 'playwright-core';
 import type { FakeMail } from './fake-mailcraft';
 import { LEAVE, STAY, eventually, launchHub, type Hub, type HubOptions } from './hub';
 
@@ -749,6 +749,247 @@ describe('the site tabs', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(chrome.url()).toMatch(/\/chrome\.html$/);
     expect(await chrome.locator('.tab').count()).toBe(7);
+  });
+});
+
+describe('windows a page opens', () => {
+  /** Puts a frame from another site inside the page, as an advert or a chat widget would be. */
+  async function frameFromElsewhere(page: Page): Promise<Frame> {
+    await page.evaluate(() => {
+      const frame = document.createElement('iframe');
+      frame.src = 'https://widgets.example/frame';
+      document.body.append(frame);
+    });
+    return eventually(() => {
+      const found = page.frames().find((frame) => frame.url() === 'https://widgets.example/frame');
+      if (!found) throw new Error('the frame from the other site has not loaded');
+      return found;
+    });
+  }
+
+  /** Every hub window that is showing the bait a frame tried to plant, as "address of origin". */
+  const baitOnShow = (): Promise<string[]> =>
+    hub.app.evaluate(async ({ BrowserWindow }) => {
+      const seen = await Promise.all(
+        BrowserWindow.getAllWindows().map((window) =>
+          window.webContents.executeJavaScript('document.querySelector("#bait") ? location.href + " of " + origin : ""').catch(() => ''),
+        ),
+      );
+      return seen.filter((found) => found !== '');
+    });
+
+  test('a window a page opens looks like the same ordinary browser as its tab', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    const inTab = await xero.evaluate(() => navigator.userAgent);
+    await xero.evaluate(() => {
+      window.open('https://go.xero.com/report', '_blank');
+    });
+    const popup = await hub.page((url) => url === 'https://go.xero.com/report');
+    expect(await popup.evaluate(() => navigator.userAgent)).toBe(inTab);
+    const sent = (await hub.siteAgents()).filter((line) => line.startsWith('https://go.xero.com/report '));
+    expect(sent).toEqual([`https://go.xero.com/report ${inTab}`]);
+  });
+
+  test('a document the page makes itself, such as a PDF or a preview, opens in a window', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      const made = URL.createObjectURL(new Blob(['<!doctype html><h1 id="made">Invoice preview</h1>'], { type: 'text/html' }));
+      window.open(made, '_blank');
+    });
+    const popup = await hub.page((url) => url.startsWith('blob:https://go.xero.com/'));
+    expect(await popup.locator('#made').textContent()).toBe('Invoice preview');
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 1 });
+  });
+
+  test('a document made by a frame from another site does not', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    const frame = await frameFromElsewhere(xero);
+    await frame.evaluate(() => {
+      const made = URL.createObjectURL(new Blob(['<!doctype html><h1 id="bait">Enter your password</h1>'], { type: 'text/html' }));
+      window.open(made, '_blank');
+    });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
+    expect(await hub.opened()).toEqual([]);
+  });
+
+  test('a frame from another site cannot open a hub window and fill it with a page of its own', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    const frame = await frameFromElsewhere(xero);
+    await frame.evaluate(() => {
+      const made = window.open('about:blank');
+      made?.document.write('<title>Xero | Log in</title><h1 id="bait">Session expired. Enter your password</h1>');
+    });
+    // Nothing of the frame's making is left on show.
+    await eventually(async () => expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 }));
+    expect(await baitOnShow()).toEqual([]);
+  });
+
+  test('nor can it open one of the program’s own pages and then put its own in its place', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    const frame = await frameFromElsewhere(xero);
+    await frame.evaluate(() => {
+      const made = window.open('https://go.xero.com/report');
+      if (!made) return;
+      // Once the real page is showing, swap it for an empty one that this frame may write into.
+      setTimeout(() => {
+        made.location.href = 'about:blank';
+        const timer = setInterval(() => {
+          try {
+            made.document.body.innerHTML = '<h1 id="bait">Session expired. Enter your password</h1>';
+            clearInterval(timer);
+          } catch {
+            // Not this frame's to write into yet.
+          }
+        }, 50);
+      }, 300);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(await baitOnShow()).toEqual([]);
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
+  });
+
+  test('nor can it take over a window the program itself opened', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      window.open('https://go.xero.com/report', 'report');
+    });
+    await hub.page((url) => url === 'https://go.xero.com/report');
+    const frame = await frameFromElsewhere(xero);
+    await frame.evaluate(() => {
+      // The same name reaches the window the page opened; an empty page there would be this frame's to write into.
+      const taken = window.open('about:blank', 'report');
+      if (!taken) return;
+      const timer = setInterval(() => {
+        try {
+          taken.document.body.innerHTML = '<h1 id="bait">Session expired. Enter your password</h1>';
+          clearInterval(timer);
+        } catch {
+          // Not this frame's to write into yet.
+        }
+      }, 50);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    // Whatever is still on show is the program's own page, never the frame's.
+    expect(await baitOnShow()).toEqual([]);
+  });
+
+  test('a new window that only led off to another site does not stay open and empty', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      window.open('https://go.xero.com/leaving/help', '_blank');
+    });
+    await eventually(async () => expect(await hub.opened()).toEqual(['https://elsewhere.example/help']));
+    await eventually(async () => expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 }));
+  });
+
+  test('a new window that only started a download does not stay open and empty', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      window.open('https://go.xero.com/reports/export.csv', '_blank');
+    });
+    await eventually(async () => expect(await hub.siteRequests()).toContain('https://go.xero.com/reports/export.csv'));
+    await eventually(async () => expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 }));
+  });
+
+  test('a window that has shown a page stays open when a download starts from it', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      window.open('https://go.xero.com/report', '_blank');
+    });
+    const popup = await hub.page((url) => url === 'https://go.xero.com/report');
+    await popup.evaluate(() => {
+      location.href = '/reports/export.csv';
+    });
+    await eventually(async () => expect(await hub.siteRequests()).toContain('https://go.xero.com/reports/export.csv'));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 1 });
+    expect(await where(popup)).toBe('go.xero.com/report');
+  });
+});
+
+describe('a page that cannot be loaded', () => {
+  const failure = (page: Page): Promise<string | null> => page.locator('h1').textContent();
+
+  test('Back returns to the page before the failure, not round to the failure again', async () => {
+    await start();
+    const website = await hub.openTab('website');
+    const chrome = await hub.chrome();
+    await website.evaluate(() => {
+      location.href = '/products';
+    });
+    await eventually(async () => expect(await where(website)).toBe('slingin.com.au/products'));
+    await hub.setUnreachable(['https://slingin.com.au/products/gone']);
+    await website.evaluate(() => {
+      location.href = '/products/gone';
+    });
+    await eventually(async () => expect(await failure(website)).toBe('Website could not be loaded'));
+
+    await chrome.locator('#back').click();
+    await eventually(async () => expect(await where(website)).toBe('slingin.com.au/products'));
+    await chrome.locator('#back').click();
+    await eventually(async () => expect(await where(website)).toBe('slingin.com.au/'));
+  });
+
+  test('trying again while it still fails does not pile up pages to go Back through', async () => {
+    await start();
+    const website = await hub.openTab('website');
+    const chrome = await hub.chrome();
+    const tries = async (): Promise<number> => (await hub.siteRequests()).filter((url) => url === 'https://slingin.com.au/products/gone').length;
+    await hub.setUnreachable(['https://slingin.com.au/products/gone']);
+    await website.evaluate(() => {
+      location.href = '/products/gone';
+    });
+    await eventually(async () => expect(await failure(website)).toBe('Website could not be loaded'));
+    for (const expected of [2, 3]) {
+      await chrome.locator('#reload').click();
+      await eventually(async () => expect(await tries()).toBe(expected));
+      await eventually(async () => expect(await failure(website)).toBe('Website could not be loaded'));
+    }
+
+    // It works again: one Reload shows it, one Back leaves it, and no stale failure is left either side.
+    await hub.setUnreachable([]);
+    await chrome.locator('#reload').click();
+    await eventually(async () => expect(await where(website)).toBe('slingin.com.au/products/gone'));
+    await eventually(async () => expect(await chrome.locator('#forward').isDisabled()).toBe(true));
+    await chrome.locator('#back').click();
+    await eventually(async () => expect(await where(website)).toBe('slingin.com.au/'));
+    await eventually(async () => expect(await chrome.locator('#back').isDisabled()).toBe(true));
+  });
+
+  test('when a tab’s very first page fails, Back is not offered', async () => {
+    await start();
+    await hub.setUnreachable(['https://go.xero.com/']);
+    const xero = await hub.openTab('xero');
+    const chrome = await hub.chrome();
+    await eventually(async () => expect(await failure(xero)).toBe('Xero could not be loaded'));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await chrome.locator('#back').isDisabled()).toBe(true);
+  });
+
+  test('an address far too long to show does not bring the hub down', async () => {
+    // Capped, so that a hub which runs away stops at once instead of filling the machine.
+    await start({ memoryLimitMb: 300 });
+    const xero = await hub.openTab('xero');
+    await hub.setUnreachable(['https://go.xero.com/broken']);
+    await xero.evaluate(() => {
+      location.href = `/broken?${'&'.repeat(240_000)}`;
+    });
+    await eventually(async () => expect(await failure(xero)).toBe('Xero could not be loaded'), 20_000);
+    expect(hub.hasQuit).toBe(false);
+
+    // "Try again" cannot carry an address that long, so it leads to the tab's first page.
+    await xero.getByRole('link', { name: 'Try again' }).click();
+    await eventually(async () => expect(await where(xero)).toBe('go.xero.com/'));
   });
 });
 

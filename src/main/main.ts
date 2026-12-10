@@ -26,7 +26,7 @@ import {
   type TestNotificationResult,
   type TestOrderResult,
 } from '../shared';
-import { errorPageUrl, isErrorPage } from './error-page';
+import { backFrom, callsForErrorPage, errorPageUrl, isErrorPage, stalePages } from './error-page';
 import {
   DEFAULT_CONTROL_PORT,
   NotRunningError,
@@ -36,7 +36,7 @@ import {
   openMailcraft,
   settingsDir,
 } from './mailcraft';
-import { decideNavigation, decidePopup, type ServiceHosts } from './navigation';
+import { decideNavigation, decidePopup, originBelongsTo, type ServiceHosts } from './navigation';
 import { AlertCentre } from './notify/alert-centre';
 import { sendersFrom } from './notify/classify';
 import { openMessage, readMailbox, type Ask } from './notify/mail-watch';
@@ -250,6 +250,12 @@ function callOffClosing(): void {
   if (window && !pages.has(activeId)) selectTab(activeId);
 }
 
+/** Closes a window a page opened if nothing was ever shown in it: it only started a download, or only led to another site. */
+function closeIfEmpty(contents: WebContents): void {
+  if (contents.isDestroyed() || contents.getURL() !== '') return;
+  popupOf(contents)?.close();
+}
+
 /** Keeps a signed-in tab, and any window it opens, on its own service. */
 function guard(contents: WebContents, service: ServiceHosts): void {
   const check = (event: { preventDefault(): void }, url: string): void => {
@@ -257,6 +263,7 @@ function guard(contents: WebContents, service: ServiceHosts): void {
     if (decision === 'stay') return;
     event.preventDefault();
     if (decision === 'external') openOutside(url);
+    closeIfEmpty(contents);
   };
   contents.on('will-navigate', (event, url) => check(event, url));
   // Redirects are reported for frames inside the page too (a payment or map frame); those are the page's own business.
@@ -280,6 +287,18 @@ function guard(contents: WebContents, service: ServiceHosts): void {
     return { action: 'deny' };
   });
   contents.on('did-create-window', (child) => {
+    // Only the service's own pages may open hub windows. A frame from another site inside the page
+    // (an advert, a chat widget) could otherwise open one and write a page of its own into it,
+    // and a hub window has no address bar to show whose page it is.
+    const opener = child.webContents.opener;
+    if (opener && !originBelongsTo(service, opener.origin)) {
+      child.destroy();
+      return;
+    }
+    // The same goes for a window that is already open: an empty page belongs to whoever put it there.
+    child.webContents.on('did-navigate', (_event, url) => {
+      if (url === 'about:blank' && !originBelongsTo(service, child.webContents.mainFrame.origin)) child.destroy();
+    });
     openPopups += 1;
     child.once('closed', () => {
       openPopups = Math.max(0, openPopups - 1);
@@ -295,6 +314,10 @@ function prepareSession(partition: string): void {
   // Without this, Electron answers "yes" whenever a page only looks to see what it may use,
   // and a site could then show notifications in the hub's name without ever asking.
   ses.setPermissionCheckHandler((_contents, permission) => siteMayUse(permission));
+  // A window opened only to fetch a file has nothing to show; it is closed once the file is dealt with.
+  ses.on('will-download', (_event, item, contents) => {
+    if (contents) item.once('done', () => closeIfEmpty(contents));
+  });
 }
 
 function createSitePage(tab: SiteTab): WebContentsView {
@@ -304,13 +327,25 @@ function createSitePage(tab: SiteTab): WebContentsView {
   const contents = view.webContents;
   guard(contents, tab);
   contents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
-    // -3 is a load the page itself replaced; not a failure.
-    if (!isMainFrame || code === -3) return;
+    if (!callsForErrorPage(code, isMainFrame, url)) return;
     failedAddress.set(tab.id, url || tab.url);
-    void contents.loadURL(errorPageUrl(tab.label, url || tab.url, description));
+    void contents.loadURL(errorPageUrl(tab.label, url || tab.url, description, tab.url));
+  });
+  // Once a page has loaded, "could not be loaded" pages left behind in the history are only in the way of Back and Forward.
+  contents.on('did-navigate', (_event, url) => {
+    if (isErrorPage(url)) return;
+    const history = contents.navigationHistory;
+    const entries = history.getAllEntries().map((entry) => entry.url);
+    for (const place of stalePages(entries, history.getActiveIndex())) history.removeEntryAtIndex(place);
   });
   void contents.loadURL(tab.url);
   return view;
+}
+
+/** Where Back would take a tab, as a place in its history, or -1 when there is nowhere to go. */
+function backPlace(contents: WebContents): number {
+  const history = contents.navigationHistory;
+  return backFrom(history.getAllEntries().map((entry) => entry.url), history.getActiveIndex());
 }
 
 function createLocalPage(page: string): WebContentsView {
@@ -362,7 +397,7 @@ function currentState(): HubState {
     tabs: TABS.map(({ id, label, kind }) => ({ id, label, kind })),
     activeId,
     browsable,
-    canGoBack: browsable && (contents?.navigationHistory.canGoBack() ?? false),
+    canGoBack: browsable && contents !== undefined && backPlace(contents) >= 0,
     canGoForward: browsable && (contents?.navigationHistory.canGoForward() ?? false),
     loading: browsable && (contents?.isLoading() ?? false),
     badges: badgesFor(watcher.snapshot),
@@ -412,10 +447,15 @@ function navigate(action: NavAction): void {
   // While the "could not be loaded" page is showing, Reload and Open in browser mean the address that failed.
   const showing = contents.getURL();
   const address = isErrorPage(showing) ? (failedAddress.get(tab.id) ?? tab.url) : showing;
-  if (action === 'back') contents.navigationHistory.goBack();
-  else if (action === 'forward') contents.navigationHistory.goForward();
+  const history = contents.navigationHistory;
+  if (action === 'back') {
+    const place = backPlace(contents);
+    if (place >= 0) history.goToIndex(place);
+  } else if (action === 'forward') history.goForward();
   else if (action === 'reload') {
     if (address === showing) contents.reload();
+    // The failed address sits just beneath its error page: trying it again there adds nothing to the history.
+    else if (history.getEntryAtIndex(history.getActiveIndex() - 1)?.url === address) history.goToIndex(history.getActiveIndex() - 1);
     else void contents.loadURL(address);
   } else if (action === 'home') void contents.loadURL(tab.url);
   else if (decideNavigation(tab, address) === 'stay') openOutside(address, 'owner');
@@ -717,6 +757,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.setName(APP_NAME);
+  // The default for every window, including the ones pages open, which a session's own setting does not reach.
+  app.userAgentFallback = plainUserAgent(app.userAgentFallback);
   app.on('second-instance', () => revealHub(activeId));
   app.on('before-quit', (event) => {
     // Quitting closes every tab and pop-up. They are all asked first, before any page or window is

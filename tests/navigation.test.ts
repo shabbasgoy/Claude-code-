@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { decideNavigation, decidePopup, hostBelongsTo } from '../src/main/navigation';
+import { decideNavigation, decidePopup, hostBelongsTo, originBelongsTo } from '../src/main/navigation';
 
 const xero = { hosts: ['xero.com'] };
 
@@ -57,5 +57,51 @@ describe('decidePopup', () => {
   });
   test('refuses a new window for a script address', () => {
     expect(decidePopup(xero, 'javascript:alert(1)')).toBe('block');
+  });
+});
+
+describe('a document the page made itself (a blob address)', () => {
+  const made = 'blob:https://go.xero.com/0c5f8a52-6d0e-4f5c-9d6e-000000000001';
+  test('opens in a new window when the service’s own page made it', () => {
+    expect(decidePopup(xero, made)).toBe('window');
+  });
+  test('may be shown in the tab or window itself', () => {
+    expect(decideNavigation(xero, made)).toBe('stay');
+  });
+  test('is refused when another site made it, and is not handed to the normal browser either', () => {
+    const theirs = 'blob:https://widgets.example/0c5f8a52-6d0e-4f5c-9d6e-000000000002';
+    expect(decidePopup(xero, theirs)).toBe('block');
+    expect(decideNavigation(xero, theirs)).toBe('block');
+  });
+  test('is refused when it was made by a look-alike site', () => {
+    expect(decidePopup(xero, 'blob:https://xero.com.evil.example/0c5f8a52')).toBe('block');
+    expect(decidePopup(xero, 'blob:https://evilxero.com/0c5f8a52')).toBe('block');
+  });
+  test('is refused when it was made on an unencrypted page of the service', () => {
+    expect(decidePopup(xero, 'blob:http://go.xero.com/0c5f8a52')).toBe('block');
+  });
+  test('is refused when it says nothing about who made it', () => {
+    expect(decidePopup(xero, 'blob:null/0c5f8a52')).toBe('block');
+    expect(decidePopup(xero, 'blob:0c5f8a52')).toBe('block');
+    expect(decidePopup(xero, 'blob:')).toBe('block');
+  });
+});
+
+describe('originBelongsTo', () => {
+  test('accepts the service’s own pages', () => {
+    expect(originBelongsTo(xero, 'https://go.xero.com')).toBe(true);
+    expect(originBelongsTo(xero, 'https://xero.com')).toBe(true);
+  });
+  test('rejects another site', () => {
+    expect(originBelongsTo(xero, 'https://widgets.example')).toBe(false);
+    expect(originBelongsTo(xero, 'https://xero.com.evil.example')).toBe(false);
+  });
+  test('rejects an unencrypted page of the service', () => {
+    expect(originBelongsTo(xero, 'http://go.xero.com')).toBe(false);
+  });
+  test('rejects a page that belongs to nobody', () => {
+    expect(originBelongsTo(xero, 'null')).toBe(false);
+    expect(originBelongsTo(xero, '')).toBe(false);
+    expect(originBelongsTo(xero, 'file://')).toBe(false);
   });
 });

@@ -35,6 +35,7 @@ interface TestGlobals {
   __asked: string[];
   __answer: number;
   __requests: string[];
+  __agents: string[];
   __unreachable: string[];
 }
 
@@ -42,6 +43,8 @@ export interface HubOptions {
   mails?: FakeMail[];
   /** 'running' (the default), 'closed' (nothing on the port, no key file) or 'impostor' (a program that cannot prove it is MailCraft). */
   mailcraft?: 'running' | 'closed' | 'impostor';
+  /** The most memory, in megabytes, the hub's own program may use: a hub that runs away then stops at once instead of filling the machine. */
+  memoryLimitMb?: number;
 }
 
 export interface WaitingRow {
@@ -211,6 +214,11 @@ export class Hub {
     return this.app.evaluate(() => [...(globalThis as unknown as TestGlobals).__requests]);
   }
 
+  /** What each request said the browser was, as "address browser" in the order the requests arrived. */
+  siteAgents(): Promise<string[]> {
+    return this.app.evaluate(() => [...(globalThis as unknown as TestGlobals).__agents]);
+  }
+
   /** Makes addresses that start with any of these fail to load, as when the internet is down. */
   async setUnreachable(prefixes: string[]): Promise<void> {
     await this.app.evaluate((_electron, value) => {
@@ -348,6 +356,7 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     `--user-data-dir=${path.join(folder, 'profile')}`,
     // A made-up camera and microphone, so a page asking for them gets as far as the hub's answer.
     '--use-fake-device-for-media-stream',
+    ...(options.memoryLimitMb ? [`--js-flags=--max-old-space-size=${options.memoryLimitMb}`] : []),
     ROOT,
   ];
   const env: Record<string, string> = {
@@ -364,8 +373,8 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
   const app = await _electron.launch({ executablePath: ELECTRON, args, env });
   const hub = new Hub(app, fake, folder, args, env);
   const partitions = [...new Set(TABS.flatMap((tab) => (tab.kind === 'site' ? [tab.partition] : [])))];
-  const setup = { sitePartitions: partitions, askedLog: path.join(folder, 'asked.log') };
-  await app.evaluate(async ({ app: electronApp, dialog, session, shell }, { sitePartitions, askedLog }) => {
+  const setup = { sitePartitions: partitions, askedLog: path.join(folder, 'asked.log'), downloads: path.join(folder, 'downloads') };
+  await app.evaluate(async ({ app: electronApp, dialog, session, shell }, { sitePartitions, askedLog, downloads }) => {
     await electronApp.whenReady();
     const files = process.getBuiltinModule('node:fs');
     const globals = globalThis as unknown as TestGlobals;
@@ -373,6 +382,7 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     globals.__asked = [];
     globals.__answer = 1;
     globals.__requests = [];
+    globals.__agents = [];
     globals.__unreachable = [];
     shell.openExternal = (url: string) => {
       globals.__opened.push(url);
@@ -385,10 +395,22 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
       return globals.__answer;
     }) as typeof dialog.showMessageBoxSync;
     for (const partition of sitePartitions) {
+      // A file a site sends is saved into the test's own folder, so no "save as" window is ever shown.
+      session.fromPartition(partition).on('will-download', (_event, item) => {
+        item.setSavePath(`${downloads}/${Date.now()}-${item.getFilename()}`);
+      });
       session.fromPartition(partition).protocol.handle('https', (request) => {
         globals.__requests.push(request.url);
+        globals.__agents.push(`${request.url} ${request.headers.get('user-agent') ?? ''}`);
         if (globals.__unreachable.some((prefix) => request.url.startsWith(prefix))) return Response.error();
         const { host, pathname } = new URL(request.url);
+        // Two kinds of made-up address that never show a page: a file the site sends, and one that leads off to another site.
+        if (pathname.endsWith('.csv')) {
+          return new Response('code,quantity\n000001,2\n', { headers: { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="export.csv"' } });
+        }
+        if (pathname.startsWith('/leaving/')) {
+          return new Response(null, { status: 302, headers: { location: `https://elsewhere.example/${pathname.slice('/leaving/'.length)}` } });
+        }
         const page = `<!doctype html><meta charset="utf-8"><title>Made-up ${host}</title>
 <body><h1 id="where">${host}${pathname}</h1><p><textarea id="notes" rows="3" cols="40"></textarea></p></body>`;
         return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } });
