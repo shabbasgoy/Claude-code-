@@ -10,5 +10,19 @@
   "enabledPlugins": {
     "claude-mem@thedotmack": true
   },
-  "enabledMcpjsonServers": ["codegraph"]
+  "enabledMcpjsonServers": ["codegraph"],
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && export CODEGRAPH_TELEMETRY=0 && if [ -d .codegraph ]; then npx -y @colbymchenry/codegraph@1.6.7 sync; else npx -y @colbymchenry/codegraph@1.6.7 init --yes --local-only; fi >/dev/null 2>&1 || true",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
 }
