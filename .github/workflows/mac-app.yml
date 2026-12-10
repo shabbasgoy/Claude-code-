@@ -1,6 +1,6 @@
-# Builds the Mac install file on one of GitHub's Macs, tests it there, and posts it on the
-# Releases page. Runs on every push to the working branch; a version is posted only once
-# (see scripts/publish-mac-app.sh).
+# Builds the Mac install file on one of GitHub's Macs, tests it there and on an Intel Mac, and
+# posts it on the Releases page. Runs on every push to the working branch; a version is posted
+# only once (see scripts/publish-mac-app.sh).
 name: Mac app
 
 on:
@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces an older push's run. A run started by hand goes alongside, so it cannot
+# cut off a run that is in the middle of posting.
 concurrency:
-  group: mac-app-${{ github.ref }}
+  group: mac-app-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -42,6 +44,8 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: macos-latest
     timeout-minutes: 40
+    outputs:
+      oldest-macos: ${{ steps.facts.outputs.oldest-macos }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -53,3 +57,55 @@ jobs:
         run: npm run package -- --mac --publish never
       - name: Check the install file (open it, copy the app out, start it)
         run: bash scripts/check-mac-app.sh release/Slingin-Equipment-HUB-mac.dmg
+      - name: Note the oldest macOS the app says it runs on
+        id: facts
+        run: |
+          oldest="$(plutil -extract LSMinimumSystemVersion raw 'release/mac-universal/Slingin Equipment HUB.app/Contents/Info.plist')"
+          echo "oldest-macos=$oldest" >> "$GITHUB_OUTPUT"
+      - name: Keep the install file for the next steps
+        uses: actions/upload-artifact@v6
+        with:
+          name: mac-install-file
+          path: release/Slingin-Equipment-HUB-mac.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  intel:
+    name: Install file on an Intel Mac
+    needs: package
+    if: ${{ !cancelled() && needs.package.result == 'success' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-install-file
+          path: release
+      - name: Check the same install file here (open it, copy the app out, start it)
+        run: bash scripts/check-mac-app.sh release/Slingin-Equipment-HUB-mac.dmg
+
+  publish:
+    name: Post it on the Releases page
+    needs: [test, package, intel]
+    # Only when the tests and both checks of the install file passed, and only for a push.
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.test.result == 'success' && needs.package.result == 'success' && needs.intel.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v7
+        with:
+          name: mac-install-file
+          path: release
+      - name: Post it (once for each version)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OLDEST_MACOS: ${{ needs.package.outputs.oldest-macos }}
+        run: bash scripts/publish-mac-app.sh release/Slingin-Equipment-HUB-mac.dmg "$OLDEST_MACOS"

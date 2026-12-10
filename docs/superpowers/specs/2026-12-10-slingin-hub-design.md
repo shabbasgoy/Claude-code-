@@ -376,6 +376,16 @@ Notification Centre.
   unread mail than that is reported, not cut off. If the inbox has more
   unread rows than one list carries, they cannot be counted and the hub
   takes nothing to be missing.
+- **Mail made to be awkward.** Anyone can send an email with any subject and
+  any sender line, and the hub reads them while it is doing everything else.
+  A subject with a few thousand spaces in a row used to hold the hub's
+  window frozen for seconds at every look, and a sender line of tens of
+  thousands of @ signs did the same. So a subject is read with each run of
+  spaces taken as one space, and a sender line longer than 1,000 characters
+  is not taken for a sender the hub knows. The hub also stops reading from
+  MailCraft's port once 64 MB has come over one connection: whatever is
+  listening there is read before it has proved it is MailCraft, so there has
+  to be an end to it.
 
 Limits, stated to the owner:
 
@@ -383,9 +393,9 @@ Limits, stated to the owner:
   closed). Push while the hub is quit would need a server and an Apple
   developer account, and is not built.
 - macOS delivers notifications only from a signed app. The build signs the
-  app on the owner's Mac without a certificate ("ad-hoc"). Whether macOS
-  accepts that for notifications and the Dock badge has not been tried on a
-  Mac; if it does not, an Apple developer certificate is the fix.
+  app without a certificate ("ad-hoc"). Whether macOS accepts that for
+  notifications and the Dock badge has not been tried by a person on a Mac;
+  if it does not, an Apple developer certificate is the fix.
 - A sender address can be forged, so an email is enough to announce an item
   but not to act on one. When the engine automates anything from an order
   email it must first confirm the order by its Stripe payment reference
@@ -596,8 +606,9 @@ Done so far (2026-12-10):
   keep the hub open. Off the Mac, the window's close button asks pop-up
   windows too.
 - The built hub is driven through 77 scenarios by `npm run test:app`, on
-  Linux (one of them only runs on a Mac): the window and tab strip at every
-  width, the waiting list and counts against a stand-in for MailCraft, the
+  Linux and on a Mac (one runs only on a Mac, two only off it): the window
+  and tab strip at every width, the waiting list and counts against a
+  stand-in for MailCraft, the
   test order, the site tabs (links, pop-up windows, permissions, failed and
   crashed pages, pages that close themselves, Back and Reload), the Mail
   tab, and closing and quitting. The site pages are made up and served
@@ -632,10 +643,31 @@ Done so far (2026-12-10):
   price and supplier cost, outside the repository, still with the practice
   connections. Every step passed, and it showed a wording fault on invoices
   under ten dollars, since fixed.
-- Not done: anything on macOS (the packaged app, signing, notifications, the
-  Dock badge, hide-on-close, quitting from the Dock), and anything against
-  Xero or Stripe themselves, which needs connections only the owner can
-  grant.
+- On a Mac: every push to the working branch runs on GitHub's own Macs
+  (`.github/workflows/mac-app.yml`). The type check, the unit tests and the
+  app scenarios run on macOS 26 on Apple silicon, where they pass, the
+  Mac-only scenario included (the close button hides the window and the hub
+  keeps running). The install file is then built there: one `.dmg` holding
+  one app for Apple silicon and Intel, signed without a certificate. The
+  file is opened, the app is copied out, its name, signature and both halves
+  are checked, and it is started with an empty profile
+  (`scripts/check-mac-app.sh`). The check then reads the app's window from
+  the inside (`scripts/look-at-hub.mjs`): the names on the tab strip and the
+  programs listed on the Dashboard, which only the app's own scripts draw,
+  so a blank window does not pass. (Three more tests in `npm run test:app`
+  hold that check to its word: they point it at the built hub, at a hub
+  whose tab strip is broken, and at nothing.) The same file is then checked
+  the same way on an Intel Mac. Only when all of that has passed is it
+  posted on the Releases page, once for each version number
+  (`scripts/publish-mac-app.sh`). The copy that is started never came
+  through a browser, so it does not carry the mark macOS puts on downloads:
+  the first-open block is not part of what this checks.
+- Not done on a Mac, because it needs a person at one: the first-time steps
+  for a downloaded copy (macOS blocks an app with no Apple developer
+  certificate until the owner allows it), notification banners and the Dock
+  badge, the Keychain question, real sign-ins, MailCraft itself, and
+  quitting from the Dock. Also not done: anything against Xero or Stripe
+  themselves, which needs connections only the owner can grant.
 
 ## 9. Kept ready for later
 

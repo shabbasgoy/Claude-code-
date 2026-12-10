@@ -56,6 +56,35 @@ The design for those parts is in
 
 ## Put it on your Mac
 
+Download the install file:
+**[Slingin-Equipment-HUB-mac.dmg](https://github.com/shabbasgoy/Claude-code-/releases/latest/download/Slingin-Equipment-HUB-mac.dmg)**
+
+It is one file for both kinds of Mac, Apple silicon and Intel. It needs
+macOS 13 (Ventura) or newer: Apple menu › About This Mac shows which you have.
+
+1. Open the downloaded file and drag **Slingin Equipment HUB** onto
+   **Applications**.
+2. Open it from Applications. The first time, macOS stops it, because the app
+   is not yet signed with an Apple developer certificate. Press **Done**, open
+   **System Settings › Privacy & Security**, scroll down to Security and press
+   **Open Anyway**. After that it opens normally.
+
+The full steps, and what to do if there is no Open Anyway button, are in
+[docs/install-on-a-mac.md](docs/install-on-a-mac.md). Every version that has
+been posted is on the
+[Releases page](https://github.com/shabbasgoy/Claude-code-/releases).
+
+The install file is made automatically. Each time the code changes, GitHub
+runs the tests on one of its Macs, builds the file, opens it and starts the
+app from it on an Apple silicon Mac and on an Intel Mac, and reads the app's
+window to see that it is not blank. A file is posted once for each version
+number, and only if all of that passed: the download changes when the version
+number goes up, not with every change. The app does not update itself;
+[docs/install-on-a-mac.md](docs/install-on-a-mac.md) says how to move to a
+newer version. See also [For developers](#for-developers).
+
+### Or build it yourself
+
 1. Install [Node.js](https://nodejs.org) 22 or newer (the macOS installer).
 2. Open Terminal and run:
 
@@ -79,15 +108,17 @@ The design for those parts is in
    This writes a `.dmg` into the `release` folder. Open it and drag
    **Slingin Equipment HUB** to Applications.
 
-The app is signed on your own Mac when it is built, without an Apple developer
-certificate. Built and used on the same Mac, it opens normally. A copy taken to
-another Mac is blocked the first time: try to open it, then go to System
-Settings › Privacy & Security and press Open Anyway.
+An app you build this way is signed on your own Mac, without an Apple
+developer certificate. Built and used on the same Mac, it opens normally. A
+copy taken to another Mac is blocked the first time, like the download above:
+try to open it, then go to System Settings › Privacy & Security and press
+Open Anyway.
 
 ### Check it on your Mac
 
-The hub has only ever been run on Linux. To run its tests on your Mac, in the
-same Terminal folder:
+The hub's tests run on Linux and, each time the code changes, on one of
+GitHub's Macs. To run them on your own Mac, in the folder you made under
+[Or build it yourself](#or-build-it-yourself):
 
 ```
 npm test
@@ -137,8 +168,9 @@ sends out, are not counted.
 What it needs:
 
 - **The installed app.** macOS only delivers notifications from a signed app,
-  so use the app made by `npm run package`. Run with `npm start`, the lists and
-  tab numbers work but banners may not appear.
+  so use the installed app (the download, or one made by `npm run package`).
+  Run with `npm start`, the lists and tab numbers work but banners may not
+  appear.
 - **Your permission.** The first notification makes macOS ask. To change it
   later: System Settings › Notifications › Slingin Equipment HUB. Switch on
   Allow notifications and Badges. The Dock number also depends on this.
@@ -153,9 +185,11 @@ watching or why not.
 
 This has been run end to end on Linux with a test mailbox and made-up emails
 of each kind, and is checked there by the tests described under
-[For developers](#for-developers). Notifications, the Dock badge, hiding the
-window on close and the built app have not yet been tried on a Mac. See
-[Check it on your Mac](#check-it-on-your-mac).
+[For developers](#for-developers). The same tests pass on one of GitHub's
+Macs, including hiding the window on close, and the app from the install file
+starts there. No person has tried it on a Mac yet. So the notification
+banners, the Dock badge, the first-time steps for a downloaded copy, real
+sign-ins and MailCraft on a Mac are still to be seen working.
 
 ## Test order
 
@@ -188,8 +222,13 @@ Stripe accounts.
 
 Install MailCraft from the Releases page of
 [github.com/UCSLabs/mailcraft](https://github.com/UCSLabs/mailcraft) and drag
-it to Applications. MailCraft's downloads are not signed yet either, so
-right-click it and choose Open the first time, and add your mail account in it.
+it to Applications. MailCraft's downloads are not signed yet either, so macOS
+stops it the first time, as it stops the hub. Let it through the same way:
+press **Done**, then **System Settings › Privacy & Security › Open Anyway**
+(the full steps are in [docs/install-on-a-mac.md](docs/install-on-a-mac.md);
+on macOS 13 or 14, right-clicking it and choosing Open also works). If macOS
+says it is damaged, use the Terminal line from those steps with
+`/Applications/MailCraft.app` as the name. Then add your mail account in it.
 
 The Mail tab looks for `/Applications/MailCraft.app`. If yours is somewhere
 else, set `SLINGIN_HUB_MAILCRAFT` to the full path of the program inside it
@@ -252,6 +291,14 @@ npm run build      # bundles into dist/
 
 `npm run test:app` needs a screen. On Linux without one, run
 `xvfb-run -a npm run test:app`.
+
+Every push to the working branch also runs on GitHub
+(`.github/workflows/mac-app.yml`): the type check, the unit tests and the app
+scenarios on a Mac, then the install file is built there, checked on that Mac
+and on an Intel Mac (`scripts/check-mac-app.sh`, which starts the app and
+reads its window with `scripts/look-at-hub.mjs`), and posted on the Releases
+page if that version is not there yet (`scripts/publish-mac-app.sh`). To post
+a new version, raise `version` in `package.json`.
 
 - `src/main/tabs.ts`: the tab list. Add a site here.
 - `src/main/navigation.ts`: which addresses a tab may open.

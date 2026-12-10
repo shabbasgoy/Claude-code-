@@ -1,11 +1,15 @@
 #!/bin/bash
-# Checks the Mac install file the way a person would use it: opens it, copies the app out of it,
-# starts the app and looks for its window. The automatic build runs this before it publishes
-# anything. It is safe to run by hand on a Mac:  bash scripts/check-mac-app.sh release/*.dmg
+# Checks the Mac install file: opens it, copies the app out of it, starts the app and reads its
+# window. The automatic build runs this before it publishes anything. It is safe to run by hand on
+# a Mac:  bash scripts/check-mac-app.sh release/*.dmg
+# The copy it starts was never downloaded, so macOS's first-open block is not part of this check.
 #
 # The app is started with its own empty profile and is told not to start MailCraft. Only the
 # Dashboard is loaded, so no website is opened and nothing is signed in to.
+# Needs Node.js 22 or newer, for scripts/look-at-hub.mjs, which looks inside the app's window.
 set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
 DMG="${1:?usage: check-mac-app.sh <path to the .dmg>}"
 APP_NAME="Slingin Equipment HUB"
@@ -21,13 +25,19 @@ fail() {
 }
 
 cleanup() {
-  if [ -n "$PID" ]; then kill "$PID" 2>/dev/null || true; fi
+  if [ -n "$PID" ]; then
+    kill "$PID" 2>/dev/null || true
+    wait "$PID" 2>/dev/null || true
+  fi
   hdiutil detach "$MOUNT" -quiet 2>/dev/null || true
-  rm -rf "$WORK"
+  # A tidy-up that fails must not turn a check that passed into one that failed.
+  rm -rf "$WORK" || true
 }
 trap cleanup EXIT
 
 [ -f "$DMG" ] || fail "no install file at $DMG"
+node -e 'process.exit(typeof WebSocket === "undefined" ? 1 : 0)' 2>/dev/null \
+  || fail "Node.js 22 or newer is needed to look inside the app's window"
 echo "Install file: $DMG ($(du -h "$DMG" | cut -f1))"
 
 # 1. What is inside it.
@@ -46,6 +56,7 @@ BIN="$APP/Contents/MacOS/$APP_NAME"
 FOUND_ID="$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")"
 [ "$FOUND_ID" = "$APP_ID" ] || fail "the app is named $FOUND_ID inside, not $APP_ID"
 echo "Version: $(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist")"
+echo "Needs macOS: $(plutil -extract LSMinimumSystemVersion raw "$APP/Contents/Info.plist" 2>/dev/null || echo 'not stated') or newer"
 
 codesign --verify --deep --strict "$APP" || fail "the app's signature does not hold, so macOS would refuse to start it"
 echo "Signature: $(codesign --display --verbose=2 "$APP" 2>&1 | grep -E '^Signature=|^TeamIdentifier=' | tr '\n' ' ')"
@@ -62,21 +73,25 @@ case "$ARCHS" in *x86_64*) ;; *) fail "the app has no Intel part (found: $ARCHS)
 # "rejected", which is why the install steps include "Open Anyway". Shown for the record only.
 echo "Gatekeeper says: $(spctl --assess --type execute -vv "$APP" 2>&1 | tr '\n' ' ' || true)"
 
-# 3. Start it, and look for its two own pages: the strip of tabs and the Dashboard.
+# 3. Start it, and look inside its window for the names on the tab strip and the programs listed
+#    on the Dashboard. Both are drawn by the app's own scripts, so a blank window does not pass.
+#    start_and_look <label> <seconds to wait> <how to start it...>
 start_and_look() {
   local label="$1"
-  shift
+  local limit="$2"
+  shift 2
   local profile="$WORK/profile-$label"
   local port=$((9300 + RANDOM % 500))
   local log="$WORK/$label.log"
-  local pages=""
+  local seen=""
+  local began=$SECONDS
 
   SLINGIN_HUB_START_MAILCRAFT=0 "$@" "$BIN" --user-data-dir="$profile" --remote-debugging-port="$port" >"$log" 2>&1 &
   PID=$!
-  for _ in $(seq 1 60); do
-    pages="$(curl -s --max-time 2 "http://127.0.0.1:$port/json/list" || true)"
-    if echo "$pages" | grep -q 'chrome\.html' && echo "$pages" | grep -q 'dashboard\.html'; then
-      echo "Started ($label): the tab strip and the Dashboard are both showing."
+  while [ $((SECONDS - began)) -lt "$limit" ]; do
+    if seen="$(node "$HERE/look-at-hub.mjs" "$port" 2>&1)"; then
+      echo "Started ($label) in $((SECONDS - began)) seconds. Its window shows:"
+      echo "$seen" | sed 's/^/  /'
       kill "$PID" 2>/dev/null || true
       wait "$PID" 2>/dev/null || true
       PID=""
@@ -89,21 +104,23 @@ start_and_look() {
     sleep 1
   done
   tail -20 "$log" >&2 || true
-  echo "Pages seen: $pages" >&2
-  fail "the app started ($label) but its window did not show the tab strip and the Dashboard within a minute"
+  echo "The last look showed: $seen" >&2
+  fail "the app started ($label) but its window did not show its tabs and the Dashboard within $limit seconds"
 }
 
 HOST="$(uname -m)"
 if [ "$HOST" = "arm64" ]; then
-  start_and_look "apple-silicon" arch -arm64
-  # The Intel part can be run on an Apple silicon Mac that has Rosetta.
+  start_and_look "apple-silicon" 60 arch -arm64
+  # The Intel part can be run on an Apple silicon Mac that has Rosetta. That first start took
+  # over a minute on GitHub's Macs (the Apple silicon part took three seconds), so it is given
+  # longer. How it starts on a real Intel Mac is checked separately, on one.
   if arch -x86_64 /usr/bin/true 2>/dev/null; then
-    start_and_look "intel" arch -x86_64
+    start_and_look "intel-under-rosetta" 300 arch -x86_64
   else
     echo "Intel part not started: this Mac has no Rosetta."
   fi
 else
-  start_and_look "intel" arch -x86_64
+  start_and_look "intel" 120 arch -x86_64
 fi
 
 echo "The install file is good."
