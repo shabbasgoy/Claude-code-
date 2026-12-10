@@ -1,0 +1,431 @@
+# Slingin Hub: design
+
+Date: 2026-12-10
+Status: awaiting owner approval
+
+This repository is public. Nothing in it may contain customer names,
+addresses, prices, supplier costs, keys or tokens. Examples below use
+invented data.
+
+## 1. Intent
+
+Slingin sells lifting equipment through its own website. Goods are not held in
+stock: the supplier ships straight to the customer. Today the owner works
+across five places (the website, the website admin, the mailbox, Xero and
+Stripe) and re-types each order by hand: once into a Xero invoice for the
+customer and once into a Xero purchase order for the supplier.
+
+Slingin Hub is one desktop program that:
+
+1. puts the website, the website admin, Xero and Stripe in tabs in one window,
+   with MailCraft (the owner's mail program) one click away;
+2. shows every quote request and order in one list with where it is up to;
+3. does the re-typing: it creates the Xero invoice and the supplier purchase
+   order from the website's own notification emails, checks the payment in
+   Stripe, and sends the documents.
+
+Success is: a paid website order needs no typing at all, a quote request needs
+only prices checked and one click, and the owner can see at a glance what is
+waiting on a customer, on a payment, or on the supplier.
+
+## 2. Goals, non-goals, anti-goals
+
+Goals
+
+- One window for the website, website admin, Xero, Stripe and a dashboard.
+- Pay-now orders: invoice to the customer and purchase order to the supplier
+  created and sent without typing, once Stripe confirms the payment.
+- Quote requests: an invoice drafted in Xero from the request, the owner checks
+  it, the customer is asked to pay, and the supplier purchase order goes out
+  once payment is confirmed.
+- A clear status for every order and a record of everything the program did.
+
+Non-goals (for now)
+
+- AI agents. The owner has put these off. Section 9 says what is kept ready.
+- Changing the website or its admin. The hub only reads what the website
+  already emails.
+- More than one supplier. One supplier is configured; the data model does not
+  forbid more.
+- Stock, freight booking, tracking numbers, refunds, credit notes.
+- Running while the laptop is off or the program is closed.
+
+Anti-goals (these would make it a failure even if it "works")
+
+- Sending a supplier purchase order for an order that was not paid.
+- Creating the same invoice or purchase order twice.
+- Sending a customer or supplier a document with wrong prices or a wrong
+  delivery address without the owner having had the chance to stop it.
+- Keys, tokens or customer data ending up in this public repository.
+
+## 3. What exists today (found, not assumed)
+
+- Website: custom Next.js site hosted on Vercel at slingin.com.au, with an
+  admin at /admin. Its code is not available to this project.
+- The website emails the business mailbox from an `orders@` address in two
+  fixed plain-text formats:
+
+  Quote request. Subject `Quote request: <name> (<n> items)`. Body:
+
+  ```
+  QUOTE REQUEST: JANE EXAMPLE
+
+  Name: JANE EXAMPLE
+  Phone: N/A
+  Email: jane@example.com
+
+  ITEMS (2)
+      7 x ABC-123 Example Flat Sling 6t x 4m
+     50 x 712345 Example Wire Rope 10mm
+
+  MESSAGE
+  Nothing given.
+  ```
+
+  It has product codes and quantities. It has no prices and no delivery
+  address.
+
+  Paid order. Subject `NEW ORDER SL-<number> — $<total> — <customer>`. Body:
+
+  ```
+  NEW ORDER SL-1000 — $110.00 inc GST
+  ... Reference: pi_XXXXXXXX
+
+  CUSTOMER
+  Name: Jane Example - Example Pty Ltd
+  Email: jane@example.com
+  Phone: +61400000000
+  Address: 1 Example Road, Suburb, WA, 6000
+
+  1) XERO INVOICE — our codes, retail prices INC GST
+  CODE QTY UNIT LINE ITEM
+  ABC-123 2 $55.00 $110.00 Example Flat Sling 6t x 4m
+
+  Items subtotal (inc GST): $110.00
+  Shipping (<method>): $0.00
+  ORDER TOTAL (inc GST): $110.00
+
+  2) SUPPLIER PURCHASE ORDER (<supplier>) — supplier SKUs, costs EX GST (as imported)
+  SKU QTY COST EA LINE ITEM
+  ABC-123 2 $30.00 $60.00 Example Flat Sling 6t x 4m
+
+  PO total (ex GST): $60.00
+
+  Stripe reference: pi_XXXXXXXX
+  ```
+
+  It has everything both documents need, plus the Stripe payment reference.
+
+- Mailbox: Google Workspace. The owner reads it in MailCraft
+  (github.com/UCSLabs/mailcraft), a native desktop mail program in public
+  beta. MailCraft signs in to Google on the desktop, and when started with
+  `--control <port>` it accepts commands from other programs on the same
+  computer (search, open, new message, attach, send). Its browser build cannot
+  reach a Google mailbox.
+- Xero: invoices are numbered `INV-nnnn`, purchase orders `PO-nnnn`. Purchase
+  orders are emailed to the supplier's sales contact with others copied in.
+  Xero already sends customers invoice reminders.
+- Stripe: takes the website's card payments.
+- This repository is empty.
+
+## 4. Approaches considered
+
+A. A web dashboard, hosted. One page with the hub's own view of quotes,
+   orders, invoices and payments; Xero and Stripe open in new browser tabs.
+   Runs around the clock and works on a phone. It cannot show the real Xero
+   or Stripe screens inside it, because those sites refuse to be embedded in
+   another web page.
+
+B. A desktop program with the real sites in tabs. Chosen by the owner. A
+   desktop program is its own browser, so the real Xero, Stripe and website
+   screens load in tabs. Costs: it works on one computer, and the automation
+   only runs while it is open.
+
+C. No program, only connected automations (Zapier or Make). Cheapest to
+   start, but there is no single place to look, there are monthly fees, and
+   reading the emails reliably is fragile.
+
+The owner picked B, with Xero and Stripe inside the program and MailCraft
+integrated.
+
+## 5. Decisions the owner made
+
+- Desktop program (approach B).
+- The tools are: website, website admin, Xero, Stripe, MailCraft. Not Slack,
+  not Gmail's web page.
+- Xero and Stripe are tabs inside the program.
+- MailCraft is integrated into the program (see 6.3 for what that means).
+- AI agents are out of this build.
+- The flow in section 7.
+- Everything is planned before any building; building starts on the owner's
+  laptop.
+
+## 6. Design
+
+Everything in section 6 to 10 that the owner did not state is the designer's
+call and is marked "Call:".
+
+### 6.1 Shape
+
+Call: an Electron program written in TypeScript, with React for the hub's own
+screens and a local SQLite file for its records. Reason: Electron is the
+ordinary way to put real websites in tabs in a desktop window and it builds
+for Windows and macOS from the same code.
+
+Three parts, each usable and testable without the others:
+
+- Engine. No windows. Reads the two kinds of email, talks to Xero and Stripe,
+  keeps the record of every order and what was done for it. Every action is a
+  plain function (`draftInvoice`, `sendPurchaseOrder`, …) with typed input and
+  output.
+- Shell. The window, the tab strip, and the embedded sites.
+- Dashboard. The hub's own screens, drawn from the engine's records, with
+  buttons that call the engine's actions.
+
+Build order: engine first (it is where the time is saved and it can be proven
+with tests and Xero's demo company), then shell, then dashboard.
+
+### 6.2 Tabs
+
+| Tab | What it is |
+|---|---|
+| Dashboard | The hub's own screens (6.5) |
+| Website | slingin.com.au |
+| Admin | slingin.com.au/admin |
+| Xero | go.xero.com, the real site |
+| Stripe | dashboard.stripe.com, the real site |
+| Mail | Brings MailCraft to the front (6.3) |
+
+- Each site tab keeps its own sign-in between runs.
+- All tabs stay loaded, so switching is instant and nothing is lost in a
+  half-filled form.
+- Links from the dashboard open the matching record inside the Xero or Stripe
+  tab, not in an outside browser.
+- Risk: sites can refuse sign-in from an embedded browser (Google sign-in
+  does). The owner signs in to Stripe with a password. If Xero or Stripe
+  refuses, that tab falls back to a button that opens the site in the normal
+  browser. The builder checks both sign-ins early, before building on them.
+
+### 6.3 MailCraft
+
+MailCraft is a native program that draws its own window; it cannot be placed
+inside another program's tab, and its browser build cannot reach the Google
+mailbox. Call: "integrated" means:
+
+- The Mail tab starts MailCraft if it is not running (with its control port
+  on) and brings its window forward.
+- On every order in the dashboard, "Open email" shows the website's
+  notification email in MailCraft, and "Reply to customer" starts a reply
+  there.
+- The engine does not read or send mail through MailCraft. It connects to the
+  mailbox itself (6.4). Reason: MailCraft's commands act on the window the
+  owner is looking at, so reading mail through it would move things around
+  under the owner's hands, and it is beta software that the automation should
+  not depend on. Because both use the same mailbox, anything the engine sends
+  appears in MailCraft's Sent folder.
+
+If MailCraft is not installed or its control port cannot be reached, the Mail
+tab says so and the rest of the program works unchanged.
+
+### 6.4 Connections
+
+| To | For | Call: how |
+|---|---|---|
+| Mailbox | Read the two kinds of email from `orders@`; send the purchase order email to the supplier | The Google mailbox directly. Builder picks between Gmail's API with a Google sign-in private to the business's Workspace, or IMAP and SMTP with an app password, whichever the Workspace allows. |
+| Xero | Find or create contacts; create invoices and purchase orders; read their status; send the invoice email; fetch the purchase order PDF | Xero's accounting API with a sign-in the owner approves once. |
+| Stripe | Confirm a payment by its reference; list recent payments | A restricted, read-only Stripe key. The hub never moves money. |
+
+- All keys and tokens are stored in the operating system's credential store,
+  never in a file in the project and never in the repository.
+- Each connection sits behind a small interface so it can be replaced by a
+  fake in tests.
+- The engine checks for new mail and payment changes every two minutes while
+  the program is open, and immediately on opening. Mail and Stripe keep
+  everything, so nothing is missed while the laptop is off; it is picked up
+  on the next start.
+- To verify at plan time, because these are from memory and decide details:
+  that Xero's API can email a sales invoice; that it cannot email a purchase
+  order (so the hub emails the PDF itself); the current options and cost for
+  a single-business Xero connection; whether the business's Workspace permits
+  app passwords.
+
+### 6.5 Dashboard
+
+One list of orders, newest first, filterable by status:
+
+```
+ Orders                                    [All] [Needs me] [Waiting] [Done]
+ ─────────────────────────────────────────────────────────────────────────
+ SL-1000  Jane Example        $110.00   Paid ✓  Invoice sent ✓  PO sent ✓
+ Q-0007   Example Pty Ltd     (to price)        ● Needs you: check prices
+ Q-0006   John Sample         $540.10   Awaiting payment (3 days)
+ SL-0999  Sample Scaffolding  $774.00   ● Needs you: payment not found
+```
+
+Opening an order shows: the customer, the lines, each step with its time, the
+buttons for the next step, links to the Xero invoice, the Xero purchase order,
+the Stripe payment and the email, and the log of everything done for it.
+
+"Needs me" is the view the owner works from. Anything the engine could not do
+safely lands there with the reason in plain words.
+
+A Settings screen holds: the three connections and their status, the
+supplier's name and email addresses, the Xero accounts and tax settings to
+use, and the auto-send switches (7.3).
+
+## 7. The flow
+
+### 7.1 Pay-now order
+
+1. A `NEW ORDER SL-…` email arrives. The engine reads it into an order record.
+2. It looks up the Stripe reference. The payment must have succeeded and its
+   amount must equal the order total. If not, the order goes to "Needs me"
+   and nothing is created.
+3. It finds the customer in Xero by email address, or creates them.
+4. It creates the Xero invoice from section 1 of the email (prices include
+   GST), with the SL number as the reference, and records the payment against
+   it so the customer's copy shows nothing owing.
+5. It creates the Xero purchase order to the supplier from section 2 of the
+   email (costs exclude GST), with the SL number as the reference and the
+   customer's address as the delivery address.
+6. It sends the invoice to the customer through Xero and emails the purchase
+   order PDF to the supplier.
+
+Steps 3 to 6 follow one another immediately, which is what "simultaneously"
+means here.
+
+Call, freight: the invoice carries the shipping line exactly as the email
+gives it. The purchase order carries the customer's delivery address and the
+shipping method as a delivery instruction, and no freight cost line.
+
+Call, codes: in the website's emails the supplier's SKUs and Slingin's own
+codes are the same codes (the catalogue was imported from the supplier), so
+one code identifies a product everywhere. If a paid-order email ever shows a
+different code in its two sections, each document uses the code from its own
+section.
+
+### 7.2 Quote request
+
+1. A `Quote request: …` email arrives. The engine reads it into an order
+   record numbered `Q-nnnn`.
+2. It finds or creates the customer in Xero and creates a draft invoice with
+   one line per item, matched to Xero's item list by product code. Where Xero
+   has a sale price for the code it is filled in; where it does not, the line
+   is left without a price and flagged.
+3. The order sits in "Needs me: check prices". The owner fixes prices in the
+   Xero tab if needed and adds the delivery address in the dashboard (the
+   quote email has none), then clicks Approve and send. The invoice goes to
+   the customer through Xero with its pay-online link.
+4. The engine watches the invoice. It is paid when Xero shows it paid, which
+   covers both card payment through Stripe and bank transfer. Where the
+   payment came through Stripe, the Stripe payment is linked on the order.
+5. On payment: the paid invoice is sent to the customer again as their
+   receipt, and the purchase order is created and emailed to the supplier,
+   with costs from the purchase prices on Xero's items.
+6. If any line has no purchase price in Xero, or there is no delivery
+   address, the purchase order waits in "Needs me" instead.
+
+Call: the hub creates a Xero invoice, not a Xero quote, at step 2. Reason:
+the owner described sending the customer a payment request straight away.
+
+Calls for the rest of the quote path:
+
+- The invoice is due 7 days after it is sent (changeable in Settings).
+- The purchase order is built from the invoice as it stands in Xero when it
+  is paid, not from the original request, so lines and quantities the owner
+  changed are respected. The Xero item code on each line is the supplier's
+  code.
+- Freight on a quote is added by the owner as a line while checking prices.
+- An order can be cancelled from the dashboard at any point before payment.
+  That voids the invoice in Xero (or deletes it if still a draft) and marks
+  the order Cancelled. Nothing expires on its own; quotes awaiting payment
+  for more than 14 days are shown in "Needs me" so the owner can chase or
+  cancel them.
+
+### 7.3 Holding and auto-sending
+
+Call: every send to a customer or the supplier has a switch in Settings,
+"send automatically" or "hold for my click", one per path. The pay-now path
+starts on "hold" so the owner sees the first few go through with one click
+each, then turns it to automatic. The quote path always holds at Approve and
+send; its supplier purchase order after payment follows the switch.
+
+- On "hold", the invoice and purchase order are created in Xero as drafts and
+  nothing is approved, recorded as paid, or sent. The owner can correct either
+  document in the Xero tab. The click approves and sends whatever Xero holds
+  at that moment.
+- On "send automatically", the customer invoice goes at once, and the
+  supplier purchase order waits 10 minutes with a visible countdown and a
+  Stop button on the order. Reason: the owner asked for pay-now to be
+  automatic, and the delivery address on that path is the one the customer
+  typed at checkout, but a purchase order commits money, so there is always a
+  moment to stop one.
+
+### 7.4 Never twice
+
+- Every order is keyed by its SL number or, for quotes, the email's own
+  message id. A second email for the same key changes nothing.
+- Each step is written to the local record before and after it runs. On
+  restart, a step that was started and not finished is checked against Xero
+  (by reference) before anything is created again.
+- Before creating an invoice or purchase order the engine searches Xero for
+  one with the same reference and adopts it if found.
+- Emails already in the mailbox when the hub is first set up are listed as
+  "earlier" and are not acted on unless the owner picks them.
+
+### 7.5 When something is wrong
+
+An email that does not parse, a payment that does not match, a product code
+Xero does not know, a connection that has expired, a send that fails: each
+puts the order in "Needs me" with the reason, stops that order's later steps,
+and leaves every other order running. Nothing is retried in a way that could
+send twice. The log keeps the detail.
+
+## 8. Testing
+
+- The engine is built test-first against fakes of the three connections,
+  using invented emails in the two formats above.
+- The parsers are tested against the full range of real formats the builder
+  can get from the owner (more than one item, shipping charged, a message
+  given, business name in the customer line), with the personal details
+  replaced before any sample is saved in the repository.
+- Before touching the real books, the whole flow is run against Xero's demo
+  company and Stripe's test mode.
+- The first real orders run on "hold for my click".
+
+## 9. Kept ready for later
+
+AI agents are out of this build. Two cheap things keep the door open and are
+worth doing anyway: every action is a plain function that a button calls, so
+something else can call it later; and every action is logged with who asked
+for it. Nothing else is built for agents now.
+
+Moving the engine to an always-on host is also later work; keeping the engine
+free of window code is what makes that possible.
+
+## 10. Open items
+
+For the owner (none of these block planning the engine):
+
+1. Windows or Mac laptop. The program is the same; the installer and the
+   credential store differ.
+2. How Stripe payments reach Xero today: whether Stripe is connected to Xero
+   (a pay-online button on invoices, a Stripe feed) or payments are entered by
+   hand. Until this is answered the hub does not record payments in Xero
+   itself (7.1 step 4 is skipped and the invoice is left for the existing
+   process), because recording them twice would corrupt the books. It also
+   decides whether quote invoices carry a pay-online link. With that answer:
+   which Xero account card payments are recorded against, and the sales and
+   purchases accounts and GST settings to use. The bookkeeper may need to
+   answer this.
+3. Whether Xero's item list holds the products with sale and purchase prices.
+   If it does not, the quote path still works but every quote needs prices
+   typed in Xero, and the purchase order waits for costs. A catalogue import
+   into Xero would then be a separate, later piece of work.
+4. The supplier email addresses purchase orders go to and who is copied.
+5. Whether some orders are collected from the supplier instead of delivered,
+   and how that should appear on the purchase order.
+
+Left to the builder: project layout, libraries beyond those named, the
+sign-in method for the mailbox, the names of screens and functions, the exact
+polling interval, and how tabs are implemented inside Electron.
