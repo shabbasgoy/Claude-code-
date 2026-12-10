@@ -1,4 +1,4 @@
-import type { HubItem } from './classify';
+import type { HubItem, ItemKind } from './classify';
 
 /** What changed the last time the waiting items were looked at. */
 export interface ItemChange {
@@ -77,27 +77,47 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+/** What each kind of item is called when several are counted together. */
+const KIND_NAMES: Record<ItemKind, [one: string, many: string]> = {
+  quote: ['quote request', 'quote requests'],
+  order: ['order', 'orders'],
+  payment: ['payment', 'payments'],
+  'xero-alert': ['Xero alert', 'Xero alerts'],
+};
+
 /** How an item is named in a list: what it is, and whose. */
 export function labelItem(item: HubItem): { title: string; detail: string } {
-  if (item.kind === 'quote') {
-    return { title: 'Quote request', detail: `${item.customer} · ${plural(item.itemCount, 'item', 'items')}` };
+  switch (item.kind) {
+    case 'quote':
+      return { title: 'Quote request', detail: `${item.customer} · ${plural(item.itemCount, 'item', 'items')}` };
+    case 'order':
+      return { title: `Order ${item.orderNumber}`, detail: `${item.total} · ${item.customer}` };
+    case 'payment':
+      return { title: 'Payment received', detail: `${item.amount} · ${item.customer}` };
+    case 'xero-alert':
+      return {
+        title: 'Xero could not deliver an email',
+        detail: item.test ? 'Practice alert: nothing really failed' : 'Open it to see which address failed',
+      };
   }
-  return { title: `Order ${item.orderNumber}`, detail: `${item.total} · ${item.customer}` };
 }
 
 /** The title and body of the notification that announces an item. */
 export function describeItem(item: HubItem): { title: string; body: string } {
   const { title, detail } = labelItem(item);
-  return { title: `New ${title.charAt(0).toLowerCase()}${title.slice(1)}`, body: detail };
+  const announced = item.kind === 'quote' || item.kind === 'order' ? `New ${title.charAt(0).toLowerCase()}${title.slice(1)}` : title;
+  if (item.test) return { title: `Practice: ${announced}`, body: detail };
+  return { title: item.unverified ? `${announced} (sender not verified)` : announced, body: detail };
 }
 
 function countsLine(items: readonly HubItem[]): string {
-  const quotes = items.filter((item) => item.kind === 'quote').length;
-  const orders = items.length - quotes;
   const parts: string[] = [];
-  if (quotes) parts.push(plural(quotes, 'quote request', 'quote requests'));
-  if (orders) parts.push(plural(orders, 'order', 'orders'));
-  return parts.join(' and ');
+  for (const kind of Object.keys(KIND_NAMES) as ItemKind[]) {
+    const count = items.filter((item) => item.kind === kind).length;
+    if (count) parts.push(plural(count, ...KIND_NAMES[kind]));
+  }
+  if (parts.length <= 1) return parts.join('');
+  return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
 /**
@@ -108,10 +128,10 @@ export function alertsFor(change: ItemChange): Alert[] {
   const { added, initial } = change;
   if (added.length === 0) return [];
   if (initial) {
-    return [{ title: `${added.length} waiting from the website`, body: countsLine(added) }];
+    return [{ title: `${plural(added.length, 'item', 'items')} waiting`, body: countsLine(added) }];
   }
   if (added.length > INDIVIDUAL_ALERT_LIMIT) {
-    return [{ title: `${added.length} new from the website`, body: countsLine(added) }];
+    return [{ title: `${plural(added.length, 'new item', 'new items')}`, body: countsLine(added) }];
   }
   return added.map((item) => ({ key: item.key, ...describeItem(item) }));
 }

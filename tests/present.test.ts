@@ -43,9 +43,28 @@ describe('badgeText', () => {
   });
 });
 
+const payment: HubItem = {
+  key: 'mail:43',
+  kind: 'payment',
+  mailId: 43,
+  amount: 'A$110.00',
+  customer: 'John Sample',
+  receivedAt: '2026-12-01T12:00:00Z',
+};
+const xeroAlert: HubItem = { key: 'mail:44', kind: 'xero-alert', mailId: 44, receivedAt: '2026-12-01T13:00:00Z' };
+
 describe('badgesFor', () => {
-  test('puts waiting website items on the Dashboard tab and unread mail on the Mail tab', () => {
-    expect(badgesFor(snapshot([order, quote], 9))).toEqual({ dashboard: 2, mail: 9 });
+  test('puts each kind of item on the tab it belongs to, everything on the Dashboard, and unread mail on Mail', () => {
+    expect(badgesFor(snapshot([xeroAlert, payment, order, quote], 9))).toEqual({
+      dashboard: 4,
+      admin: 2,
+      stripe: 1,
+      xero: 1,
+      mail: 9,
+    });
+  });
+  test('shows nothing on a tab with nothing waiting', () => {
+    expect(badgesFor(snapshot([], 0))).toEqual({ dashboard: 0, admin: 0, stripe: 0, xero: 0, mail: 0 });
   });
 });
 
@@ -59,6 +78,20 @@ describe('noticesFor', () => {
         { key: 'mail:41', kind: 'quote', title: 'Quote request', detail: 'Jane Example · 2 items', receivedAt: '2026-12-01T10:03:48Z' },
       ],
     });
+  });
+  test('names payments and Xero alerts', () => {
+    expect(noticesFor(snapshot([xeroAlert, payment], 0)).items.map((item) => [item.kind, item.title, item.detail])).toEqual([
+      ['xero-alert', 'Xero could not deliver an email', 'Open it to see which address failed'],
+      ['payment', 'Payment received', 'A$110.00 · John Sample'],
+    ]);
+  });
+  test('warns when an item’s sender could not be verified', () => {
+    const [item] = noticesFor(snapshot([{ ...payment, unverified: true }], 0)).items;
+    expect(item?.caution).toBe('MailCraft could not confirm who sent this email. Check it before acting on it.');
+  });
+  test('marks a practice item as such', () => {
+    const [item] = noticesFor(snapshot([{ ...quote, test: true }], 0)).items;
+    expect(item?.test).toBe(true);
   });
   test('passes on why it is not watching', () => {
     const off: WatchSnapshot = { status: { state: 'off', reason: 'not-running' }, items: [], unreadMail: 0 };

@@ -22,8 +22,9 @@ import {
   type NavAction,
   type OpenItemResult,
   type TestNotificationResult,
+  type TestOrderResult,
 } from '../shared';
-import { errorPageUrl } from './error-page';
+import { errorPageUrl, isErrorPage } from './error-page';
 import {
   DEFAULT_CONTROL_PORT,
   NotRunningError,
@@ -35,23 +36,24 @@ import {
 } from './mailcraft';
 import { decideNavigation, decidePopup, type ServiceHosts } from './navigation';
 import { AlertCentre } from './notify/alert-centre';
+import { sendersFrom } from './notify/classify';
 import { openMessage, readMailbox, type Ask } from './notify/mail-watch';
 import { badgesFor, noticesFor } from './notify/present';
+import { practiceItems } from './notify/practice';
 import { MailWatcher, needsMailcraftStarted, type WatchSnapshot } from './notify/watcher';
+import { runTestOrder } from '../engine/test-order';
+import { closeAction, openGate, popupWindowOptions } from './shell-rules';
 import { singleFlight } from './single-flight';
 import { TABS, layout, tabById, type SiteTab, type Tab } from './tabs';
 import { plainUserAgent } from './user-agent';
 
 const CHROME_HEIGHT = 48;
 const PRELOAD = path.join(__dirname, 'preload.js');
-/** The addresses the website sends its quote-request and order emails from: its own orders mailbox, unless set otherwise. */
-function websiteSenders(): string[] {
-  const set = process.env.SLINGIN_HUB_WEBSITE_SENDERS;
-  if (set) return set.split(',').map((address) => address.trim()).filter(Boolean);
-  const website = tabById('website');
-  return website?.kind === 'site' && website.hosts[0] ? [`orders@${website.hosts[0]}`] : [];
-}
-const WEBSITE_SENDERS = websiteSenders();
+/** The addresses the hub watches for: the website's order emails, Stripe's payment notices, Xero's alerts. */
+const website = tabById('website');
+const SENDERS = sendersFrom(process.env, website?.kind === 'site' ? website.hosts[0] : undefined);
+/** Whether each waiting item's sender failed the mail server's checks, so it is looked up once. */
+const senderChecks = new Map<string, boolean>();
 /** How often the hub looks for new mail. */
 const WATCH_EVERY_MS = 20_000;
 
@@ -61,11 +63,18 @@ const pages = new Map<string, WebContentsView>();
 /** The program's own pages; only these may send it commands. */
 const trusted = new Set<WebContents>();
 let activeId = TABS[0]!.id;
+/** Set once the app has been asked to quit, so the window really closes then. */
+let quitting = false;
+/** The address a tab was trying to reach when it last failed to load, by tab id. */
+const failedAddress = new Map<string, string>();
+/** A page may hand at most this many addresses to the normal browser in ten seconds. */
+const mayOpenOutside = openGate(5, 10_000);
 
 function openOutside(url: string): void {
   try {
     const { protocol } = new URL(url);
-    if (protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:') void shell.openExternal(url);
+    if (protocol !== 'https:' && protocol !== 'http:' && protocol !== 'mailto:') return;
+    if (mayOpenOutside(Date.now())) void shell.openExternal(url);
   } catch {
     // Not an address: nothing to open.
   }
@@ -80,11 +89,14 @@ function guard(contents: WebContents, service: ServiceHosts): void {
     if (decision === 'external') openOutside(url);
   };
   contents.on('will-navigate', (event, url) => check(event, url));
-  contents.on('will-redirect', (event, url) => check(event, url));
+  // Redirects are reported for frames inside the page too (a payment or map frame); those are the page's own business.
+  contents.on('will-redirect', (event, url) => {
+    if (event.isMainFrame) check(event, url);
+  });
   contents.setWindowOpenHandler(({ url }) => {
     const decision = decidePopup(service, url);
     if (decision === 'window') {
-      return { action: 'allow', overrideBrowserWindowOptions: { width: 1100, height: 800, autoHideMenuBar: true } };
+      return { action: 'allow', overrideBrowserWindowOptions: popupWindowOptions() };
     }
     if (decision === 'external') openOutside(url);
     return { action: 'deny' };
@@ -108,7 +120,9 @@ function createSitePage(tab: SiteTab): WebContentsView {
   guard(contents, tab);
   contents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
     // -3 is a load the page itself replaced; not a failure.
-    if (isMainFrame && code !== -3) void contents.loadURL(errorPageUrl(tab.label, url || tab.url, description));
+    if (!isMainFrame || code === -3) return;
+    failedAddress.set(tab.id, url || tab.url);
+    void contents.loadURL(errorPageUrl(tab.label, url || tab.url, description));
   });
   void contents.loadURL(tab.url);
   return view;
@@ -185,6 +199,11 @@ function selectTab(id: string): void {
   const tab = tabById(id);
   if (!tab) return;
   activeId = id;
+  if (!window) {
+    // No window to show it in (it was closed): make one, which opens on this tab.
+    createWindow();
+    return;
+  }
   // A Mail page that is only now being created asks for MailCraft itself once it has loaded.
   const mailPageWasOpen = pages.has('mail');
   const view = pageFor(tab);
@@ -198,11 +217,18 @@ function navigate(action: NavAction): void {
   const tab = tabById(activeId);
   const contents = pages.get(activeId)?.webContents;
   if (!tab || tab.kind !== 'site' || !contents) return;
+  // While the "could not be loaded" page is showing, Reload and Open in browser mean the address that failed.
+  const showing = contents.getURL();
+  const address = isErrorPage(showing) ? (failedAddress.get(tab.id) ?? tab.url) : showing;
   if (action === 'back') contents.navigationHistory.goBack();
   else if (action === 'forward') contents.navigationHistory.goForward();
-  else if (action === 'reload') contents.reload();
-  else if (action === 'home') void contents.loadURL(tab.url);
-  else if (decideNavigation(tab, contents.getURL()) === 'stay') openOutside(contents.getURL());
+  else if (action === 'reload') {
+    if (address === showing) contents.reload();
+    else void contents.loadURL(address);
+  } else if (action === 'home') void contents.loadURL(tab.url);
+  else if (decideNavigation(tab, address) === 'stay') openOutside(address);
+  // Give the keyboard back to the page, so a second press of Space or Enter does not press the button again.
+  contents.focus();
 }
 
 async function exists(file: string): Promise<boolean> {
@@ -304,7 +330,7 @@ function showCounts(snapshot: WatchSnapshot): void {
 }
 
 const watcher = new MailWatcher({
-  read: () => readMailbox(askMailcraft, WEBSITE_SENDERS),
+  read: () => readMailbox(askMailcraft, SENDERS, senderChecks),
   alert: (alert) => alerts.show(alert),
   changed: showCounts,
 });
@@ -313,6 +339,12 @@ const watcher = new MailWatcher({
 async function openItem(key: string): Promise<OpenItemResult> {
   const item = watcher.snapshot.items.find((candidate) => candidate.key === key);
   if (!item) return { state: 'gone' };
+  if (item.mailId === undefined) {
+    // A practice item has no email behind it.
+    watcher.open(key);
+    alerts.dismiss(key);
+    return { state: 'opened' };
+  }
   try {
     await openMessage(askMailcraft, item.mailId);
   } catch (error) {
@@ -326,6 +358,16 @@ async function openItem(key: string): Promise<OpenItemResult> {
   alerts.dismiss(key);
   void watcher.check();
   return { state: 'opened' };
+}
+
+/**
+ * Runs the made-up order. When every step passes, three practice items go on
+ * the waiting list so the badges and notifications can be seen working.
+ */
+async function runPractice(): Promise<TestOrderResult> {
+  const result = await runTestOrder();
+  if (result.ok) watcher.raise(practiceItems(result, new Date().toISOString()));
+  return result;
 }
 
 /** Shows one notification so the owner can see whether the Mac lets them through. */
@@ -357,8 +399,14 @@ function buildMenu(): void {
   const tabItems: MenuItemConstructorOptions[] = TABS.map((tab, index) => ({
     label: tab.label,
     accelerator: `CmdOrCtrl+${index + 1}`,
-    click: () => selectTab(tab.id),
+    click: () => revealHub(tab.id),
   }));
+  // The shortcuts below act on the hub's tabs, so they do nothing while a pop-up window is in front.
+  const inHub =
+    (action: () => void) =>
+    (_item: unknown, focused: BaseWindow | undefined): void => {
+      if (!focused || focused === window) action();
+    };
   const template: MenuItemConstructorOptions[] = [
     ...(mac ? [{ role: 'appMenu' } as MenuItemConstructorOptions] : []),
     { role: 'editMenu' },
@@ -367,14 +415,14 @@ function buildMenu(): void {
       submenu: [
         ...tabItems,
         { type: 'separator' },
-        { label: 'Back', accelerator: mac ? 'Cmd+[' : 'Alt+Left', click: () => navigate('back') },
-        { label: 'Forward', accelerator: mac ? 'Cmd+]' : 'Alt+Right', click: () => navigate('forward') },
-        { label: 'Reload This Tab', accelerator: 'CmdOrCtrl+R', click: () => navigate('reload') },
-        { label: 'Tab Home', accelerator: 'CmdOrCtrl+Shift+H', click: () => navigate('home') },
+        { label: 'Back', accelerator: mac ? 'Cmd+[' : 'Alt+Left', click: inHub(() => navigate('back')) },
+        { label: 'Forward', accelerator: mac ? 'Cmd+]' : 'Alt+Right', click: inHub(() => navigate('forward')) },
+        { label: 'Reload This Tab', accelerator: 'CmdOrCtrl+R', click: inHub(() => navigate('reload')) },
+        { label: 'Tab Home', accelerator: 'CmdOrCtrl+Shift+H', click: inHub(() => navigate('home')) },
         { type: 'separator' },
-        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: () => zoom(1) },
-        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: () => zoom(-1) },
-        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: () => zoom(0) },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: inHub(() => zoom(1)) },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: inHub(() => zoom(-1)) },
+        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: inHub(() => zoom(0)) },
         { type: 'separator' },
         { role: 'togglefullscreen' },
       ],
@@ -428,11 +476,28 @@ function createWindow(): void {
   void chrome.webContents.loadFile(path.join(__dirname, 'chrome.html'));
 
   window.on('resize', arrange);
+  window.on('close', (event) => {
+    if (!window || closeAction(process.platform, quitting) === 'close') return;
+    // On a Mac the hub keeps running with its window out of sight; hiding it keeps every tab as it was.
+    event.preventDefault();
+    const closing = window;
+    if (closing.isFullScreen()) {
+      closing.once('leave-full-screen', () => closing.hide());
+      closing.setFullScreen(false);
+    } else {
+      closing.hide();
+    }
+  });
   window.on('closed', () => {
+    // The pages do not go away with the window by themselves; without this they would run on unseen.
+    for (const view of [chrome, ...pages.values()]) {
+      if (view && !view.webContents.isDestroyed()) view.webContents.close();
+    }
     window = undefined;
     chrome = undefined;
     pages.clear();
     trusted.clear();
+    failedAddress.clear();
   });
   selectTab(activeId);
 }
@@ -441,9 +506,9 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.setName(APP_NAME);
-  app.on('second-instance', () => {
-    if (window?.isMinimized()) window.restore();
-    window?.focus();
+  app.on('second-instance', () => revealHub(activeId));
+  app.on('before-quit', () => {
+    quitting = true;
   });
 
   ipcMain.handle(CHANNELS.getState, (event) => (fromOwnPage(event.sender) ? currentState() : undefined));
@@ -459,6 +524,7 @@ if (!app.requestSingleInstanceLock()) {
     fromOwnPage(event.sender) && typeof key === 'string' ? openItem(key) : undefined,
   );
   ipcMain.handle(CHANNELS.testNotification, (event) => (fromOwnPage(event.sender) ? testNotification() : undefined));
+  ipcMain.handle(CHANNELS.runTestOrder, (event) => (fromOwnPage(event.sender) ? runPractice() : undefined));
 
   void app.whenReady().then(() => {
     for (const tab of TABS) if (tab.kind === 'site') prepareSession(tab.partition);
@@ -468,6 +534,7 @@ if (!app.requestSingleInstanceLock()) {
     createWindow();
     app.on('activate', () => {
       if (!window) createWindow();
+      else window.show();
     });
     startWatching();
   });

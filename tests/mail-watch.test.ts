@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'vitest';
 import { IncompleteReading, openMessage, readMailbox, type Ask } from '../src/main/notify/mail-watch';
 
-const SENDERS = ['orders@shop.example'];
+const SENDERS = { website: ['orders@shop.example'], stripe: [], xero: [] };
+const ALL_SENDERS = {
+  website: ['orders@shop.example'],
+  stripe: ['notifications@payments.example'],
+  xero: ['messaging-service@books.example'],
+};
 const WEBSITE = 'Website Orders <orders@shop.example>';
 
 interface Call {
@@ -24,7 +29,8 @@ function fakeMailcraft(answers: Answers): { ask: Ask; calls: Call[] } {
     if (method === 'folder.list') return answers.folders;
     if (method === 'mail.list') return answers.lists?.[params.folder as number] ?? { messages: [], unsearched: 0 };
     if (method === 'mail.get') {
-      const message = answers.messages?.[params.id as number];
+      const listed = Object.values(answers.lists ?? {}).flatMap((list) => (list as { messages: Array<{ id: number }> }).messages);
+      const message = answers.messages?.[params.id as number] ?? listed.find((row) => row.id === params.id);
       if (!message) throw new Error(`no message ${String(params.id)}`);
       return message;
     }
@@ -81,7 +87,7 @@ describe('readMailbox', () => {
       ]),
     );
     const { items } = await readMailbox(ask, SENDERS);
-    expect(items.map((item) => [item.kind, item.mailId, item.customer])).toEqual([
+    expect(items.map((item) => [item.kind, item.mailId, 'customer' in item ? item.customer : ''])).toEqual([
       ['quote', 41, 'Jane Example'],
       ['order', 42, 'John Sample'],
     ]);
@@ -111,13 +117,16 @@ describe('readMailbox', () => {
     const { ask, calls } = fakeMailcraft({
       ...oneInbox([row(42, 'Quote request: Jane Example (2 items)', { conversation: [42, 41, 40] })]),
       messages: {
+        42: row(42, 'Quote request: Jane Example (2 items)'),
         41: row(41, 'Quote request: Jane Example (2 items)'),
         40: row(40, 'Quote request: Jane Example (2 items)', { read: true }),
       },
     });
     const { items } = await readMailbox(ask, SENDERS);
     expect(items.map((item) => item.mailId).sort()).toEqual([41, 42]);
-    expect(calls.filter((call) => call.method === 'mail.get').map((call) => call.params)).toEqual([{ id: 41 }, { id: 40 }]);
+    const fetched = calls.filter((call) => call.method === 'mail.get').map((call) => call.params.id);
+    expect([...new Set(fetched)].sort()).toEqual([40, 41, 42]);
+    expect(fetched).toHaveLength(3);
   });
 
   test('refuses a search the mail program could not finish, rather than count short', async () => {
@@ -129,6 +138,54 @@ describe('readMailbox', () => {
     const { ask, calls } = fakeMailcraft({ folders: { accounts: [] } });
     expect(await readMailbox(ask, SENDERS)).toEqual({ items: [], unreadMail: 0 });
     expect(calls.map((call) => call.method)).toEqual(['folder.list']);
+  });
+
+  test('asks about the payments and accounts services as well as the website', async () => {
+    const { ask, calls } = fakeMailcraft({ folders: { accounts: [account(1, 2, 0)] } });
+    await readMailbox(ask, ALL_SENDERS);
+    expect(calls.filter((call) => call.method === 'mail.list').map((call) => call.params.query)).toEqual([
+      'is:unread from:orders@shop.example',
+      'is:unread from:notifications@payments.example',
+      'is:unread from:messaging-service@books.example',
+    ]);
+  });
+
+  test('flags an item whose sender the mail server could not verify', async () => {
+    const { ask } = fakeMailcraft({
+      ...oneInbox([row(41, 'NEW ORDER SL-1000 — $110.00 — John Sample'), row(42, 'Quote request: Jane Example (2 items)')]),
+      messages: {
+        41: { ...row(41, 'NEW ORDER SL-1000 — $110.00 — John Sample'), warnings: [{ kind: 'failedCheck', level: 'warning', method: 'dmarc' }] },
+        42: { ...row(42, 'Quote request: Jane Example (2 items)'), warnings: [{ kind: 'external', level: 'tag' }] },
+      },
+    });
+    const { items } = await readMailbox(ask, SENDERS);
+    expect(items.map((item) => [item.mailId, item.unverified ?? false])).toEqual([
+      [41, true],
+      [42, false],
+    ]);
+  });
+
+  test('checks each item’s sender once, not on every look', async () => {
+    const { ask, calls } = fakeMailcraft({
+      ...oneInbox([row(41, 'Quote request: Jane Example (2 items)')]),
+      messages: { 41: { ...row(41, 'Quote request: Jane Example (2 items)'), warnings: [] } },
+    });
+    const checked = new Map<string, boolean>();
+    await readMailbox(ask, SENDERS, checked);
+    await readMailbox(ask, SENDERS, checked);
+    expect(calls.filter((call) => call.method === 'mail.get')).toHaveLength(1);
+  });
+
+  test('forgets the check for an item that is no longer unread', async () => {
+    const answers = {
+      ...oneInbox([row(41, 'Quote request: Jane Example (2 items)')]),
+      messages: { 41: { ...row(41, 'Quote request: Jane Example (2 items)'), warnings: [] } },
+    };
+    const checked = new Map<string, boolean>();
+    await readMailbox(fakeMailcraft(answers).ask, SENDERS, checked);
+    expect(checked.size).toBe(1);
+    await readMailbox(fakeMailcraft(oneInbox([])).ask, SENDERS, checked);
+    expect(checked.size).toBe(0);
   });
 
   test('fails when the folder list is not in the shape it knows', async () => {

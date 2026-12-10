@@ -1,7 +1,11 @@
 import { describe, expect, test } from 'vitest';
-import { classifyMessage, senderAddress } from '../src/main/notify/classify';
+import { allSenders, classifyMessage, senderAddress, sendersFrom } from '../src/main/notify/classify';
 
-const SENDERS = ['orders@shop.example'];
+const SENDERS = {
+  website: ['orders@shop.example'],
+  stripe: ['notifications@payments.example'],
+  xero: ['messaging-service@books.example'],
+};
 const mail = (subject: string, from = "Website Orders <orders@shop.example>") => ({
   id: 41,
   from,
@@ -70,9 +74,98 @@ describe('classifyMessage', () => {
   test('ignores other mail from the website address', () => {
     expect(classifyMessage(mail('Your weekly summary'), SENDERS)).toBeNull();
   });
+  test('reads a payment notice from the payments service', () => {
+    expect(
+      classifyMessage(
+        mail('Payment of A$1,110.00 from Jane Example for Example Trading Pty Ltd', 'Payments <notifications@payments.example>'),
+        SENDERS,
+      ),
+    ).toEqual({
+      key: 'mail:41:2026-12-01T10:03:48Z',
+      kind: 'payment',
+      mailId: 41,
+      amount: 'A$1,110.00',
+      customer: 'Jane Example',
+      receivedAt: '2026-12-01T10:03:48Z',
+    });
+  });
+  test('keeps the whole customer name when it has the word "for" in it', () => {
+    expect(
+      classifyMessage(
+        mail('Payment of $55.00 from Cranes for Hire for Example Trading Pty Ltd', 'notifications@payments.example'),
+        SENDERS,
+      ),
+    ).toMatchObject({ kind: 'payment', amount: '$55.00', customer: 'Cranes for Hire' });
+  });
+  test('ignores other mail from the payments service', () => {
+    expect(classifyMessage(mail('Your verification link', 'notifications@payments.example'), SENDERS)).toBeNull();
+  });
+  test('reads a notice that the accounts service could not deliver an email', () => {
+    expect(
+      classifyMessage(
+        mail('Xero message delivery failure notification', 'Xero Message Service <messaging-service@books.example>'),
+        SENDERS,
+      ),
+    ).toEqual({
+      key: 'mail:41:2026-12-01T10:03:48Z',
+      kind: 'xero-alert',
+      mailId: 41,
+      receivedAt: '2026-12-01T10:03:48Z',
+    });
+  });
+  test('ignores the copies of invoices and purchase orders the accounts service sends out', () => {
+    expect(
+      classifyMessage(
+        mail('Invoice #INV-0001 from Example Trading Pty Ltd is due', 'Jane Owner <messaging-service@books.example>'),
+        SENDERS,
+      ),
+    ).toBeNull();
+  });
+  test('does not take a payment subject from the website address for a payment', () => {
+    expect(classifyMessage(mail('Payment of $55.00 from Jane Example for Example Trading Pty Ltd'), SENDERS)).toBeNull();
+  });
   test('ignores a look-alike subject from any other sender', () => {
     expect(
       classifyMessage(mail('Quote request: Jane Example (2 items)', 'orders@shop.example <x@elsewhere.example>'), SENDERS),
     ).toBeNull();
+  });
+});
+
+describe('allSenders', () => {
+  test('lists every address worth asking the mail program about, once each', () => {
+    expect(allSenders({ website: ['a@shop.example', 'B@shop.example'], stripe: ['b@shop.example'], xero: ['c@books.example'] })).toEqual([
+      'a@shop.example',
+      'b@shop.example',
+      'c@books.example',
+    ]);
+  });
+});
+
+describe('sendersFrom', () => {
+  test('uses the website’s orders mailbox and the services’ own addresses unless told otherwise', () => {
+    expect(sendersFrom({}, 'shop.example')).toEqual({
+      website: ['orders@shop.example'],
+      stripe: ['notifications@stripe.com'],
+      xero: ['messaging-service@post.xero.com'],
+    });
+  });
+  test('takes other addresses from the settings, comma-separated', () => {
+    expect(
+      sendersFrom(
+        {
+          SLINGIN_HUB_WEBSITE_SENDERS: 'a@shop.example, b@shop.example',
+          SLINGIN_HUB_STRIPE_SENDERS: 'pay@payments.example',
+          SLINGIN_HUB_XERO_SENDERS: 'books@books.example',
+        },
+        'shop.example',
+      ),
+    ).toEqual({
+      website: ['a@shop.example', 'b@shop.example'],
+      stripe: ['pay@payments.example'],
+      xero: ['books@books.example'],
+    });
+  });
+  test('watches nothing for the website when it has no address to go on', () => {
+    expect(sendersFrom({}, undefined).website).toEqual([]);
   });
 });

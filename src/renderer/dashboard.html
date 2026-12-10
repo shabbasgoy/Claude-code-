@@ -13,14 +13,16 @@
       <p class="lede">Everything for running orders, in one window.</p>
 
       <section aria-labelledby="new-h">
-        <h2 id="new-h">New from the website <span class="count" id="new-count" hidden></span></h2>
-        <div class="status" id="watch" role="status">Checking MailCraft for new website emails…</div>
+        <h2 id="new-h">Waiting for you <span class="count" id="new-count" hidden></span></h2>
+        <div class="status" id="watch" role="status">Checking MailCraft for new emails…</div>
         <button type="button" class="primary" id="watch-open" hidden>Open MailCraft</button>
         <ul class="items" id="items"></ul>
         <p class="note" id="items-note" role="status"></p>
         <p class="note">
-          A quote request or order stays here until its email has been opened. Invoice, payment and
-          purchase order status are not built yet: use the Admin, Xero and Stripe tabs for those.
+          Website quote requests and orders, Stripe payment notices and Xero delivery failures show
+          here, and on the Admin, Stripe and Xero tabs, until their email has been opened. The hub
+          reads them from your mailbox through MailCraft. It does not sign in to Xero or Stripe
+          itself, so invoice and purchase order status still live in those tabs.
         </p>
       </section>
 
@@ -29,11 +31,27 @@
         <div class="cards" id="cards"></div>
       </section>
 
+      <section aria-labelledby="practice-h">
+        <h2 id="practice-h">Test order</h2>
+        <p class="note">
+          Runs one made-up order through every step: quote, invoice, payment, purchase order and the
+          two emails, and tries to break each rule on the way. It is a practice run. Nothing is
+          created in Xero, charged in Stripe or emailed to anyone. It also puts three practice items
+          on the list above, so you can watch the badges count up and back down.
+        </p>
+        <button type="button" class="primary" id="run-practice">Run a test order</button>
+        <p class="note" id="practice-result" role="status"></p>
+        <div id="practice" hidden>
+          <ol class="steps" id="practice-steps"></ol>
+          <div class="papers" id="practice-papers"></div>
+        </div>
+      </section>
+
       <section aria-labelledby="alerts-h">
         <h2 id="alerts-h">Notifications</h2>
         <p class="note">
-          The hub shows a banner when a quote request or order arrives, keeps it in Notification
-          Centre, and shows the number waiting on its Dock icon. On a Mac this needs your say-so:
+          The hub shows a banner when a quote request, order, payment or Xero alert arrives, keeps
+          it in Notification Centre, and shows the number waiting on its Dock icon. On a Mac this needs your say-so:
           System Settings › Notifications › Slingin Equipment HUB, with Allow notifications and
           Badges switched on.
         </p>

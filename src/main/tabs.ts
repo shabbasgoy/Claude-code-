@@ -57,6 +57,14 @@ export const TABS: readonly Tab[] = [
     partition: 'persist:stripe',
   },
   { kind: 'local', id: 'mail', label: 'Mail', page: 'mail.html' },
+  {
+    kind: 'site',
+    id: 'claude',
+    label: 'Claude',
+    url: 'https://claude.ai/',
+    hosts: ['claude.ai', 'claude.com'],
+    partition: 'persist:claude',
+  },
 ];
 
 export function tabById(id: string): Tab | undefined {

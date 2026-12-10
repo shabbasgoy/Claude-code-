@@ -1,4 +1,14 @@
-import { badgeText, type HubState, type Notices, type NoticeItem, type WatchState } from '../shared';
+import {
+  badgeText,
+  type HubState,
+  type Notices,
+  type NoticeItem,
+  type PracticeDocument,
+  type PracticeEmail,
+  type PracticeStep,
+  type TestOrderResult,
+  type WatchState,
+} from '../shared';
 
 const DESCRIPTIONS: Record<string, string> = {
   website: 'The shop as customers see it',
@@ -6,6 +16,14 @@ const DESCRIPTIONS: Record<string, string> = {
   xero: 'Invoices and purchase orders',
   stripe: 'Payments',
   mail: 'MailCraft, your mail program',
+  claude: 'Ask Claude for help',
+};
+
+const KIND_LABELS: Record<NoticeItem['kind'], string> = {
+  quote: 'Quote',
+  order: 'Order',
+  payment: 'Payment',
+  'xero-alert': 'Xero',
 };
 
 const cards = document.getElementById('cards') as HTMLDivElement;
@@ -16,6 +34,11 @@ const itemsNote = document.getElementById('items-note') as HTMLParagraphElement;
 const newCount = document.getElementById('new-count') as HTMLSpanElement;
 const testButton = document.getElementById('test-alert') as HTMLButtonElement;
 const testResult = document.getElementById('test-result') as HTMLParagraphElement;
+const practiceButton = document.getElementById('run-practice') as HTMLButtonElement;
+const practiceResult = document.getElementById('practice-result') as HTMLParagraphElement;
+const practiceBox = document.getElementById('practice') as HTMLDivElement;
+const practiceSteps = document.getElementById('practice-steps') as HTMLOListElement;
+const practicePapers = document.getElementById('practice-papers') as HTMLDivElement;
 
 const SETTINGS = 'System Settings › Notifications › Slingin Equipment HUB';
 
@@ -40,11 +63,10 @@ function renderCards(state: HubState): void {
 }
 
 function watchText(watch: WatchState, waiting: number): string {
-  if (watch.state === 'starting') return 'Checking MailCraft for new website emails…';
+  if (watch.state === 'starting') return 'Checking MailCraft for new emails…';
   if (watch.state === 'watching') {
-    return waiting === 0
-      ? 'Watching MailCraft for quote requests and orders. Nothing is waiting.'
-      : 'Watching MailCraft for quote requests and orders.';
+    const watching = 'Watching MailCraft for website quote requests and orders, Stripe payments and Xero alerts.';
+    return waiting === 0 ? `${watching} Nothing is waiting.` : watching;
   }
   const stale = waiting > 0 ? ' The list below is from the last time it could look.' : '';
   if (watch.reason === 'not-running') {
@@ -65,9 +87,16 @@ function itemRow(item: NoticeItem): HTMLLIElement {
   row.dataset.kind = item.kind;
   const kind = document.createElement('span');
   kind.className = 'kind';
-  kind.textContent = item.kind === 'order' ? 'Order' : 'Quote';
+  kind.textContent = KIND_LABELS[item.kind];
   const title = document.createElement('strong');
   title.textContent = item.title;
+  if (item.test) {
+    row.dataset.practice = 'true';
+    const practice = document.createElement('span');
+    practice.className = 'practice';
+    practice.textContent = 'Practice';
+    title.append(' ', practice);
+  }
   const time = document.createElement('time');
   time.dateTime = item.receivedAt;
   time.textContent = when(item.receivedAt);
@@ -77,8 +106,9 @@ function itemRow(item: NoticeItem): HTMLLIElement {
   const open = document.createElement('button');
   open.type = 'button';
   open.className = 'secondary';
-  open.textContent = 'Open';
-  open.setAttribute('aria-label', `Open ${item.title}, ${item.detail}`);
+  // A practice item has no email to open, so opening it only takes it off the list.
+  open.textContent = item.test ? 'Mark as opened' : 'Open';
+  open.setAttribute('aria-label', `${open.textContent}: ${item.test ? 'practice ' : ''}${item.title}, ${item.detail}`);
   open.addEventListener('click', () => {
     open.disabled = true;
     itemsNote.textContent = '';
@@ -92,6 +122,12 @@ function itemRow(item: NoticeItem): HTMLLIElement {
     });
   });
   row.append(kind, title, time, open, detail);
+  if (item.caution) {
+    const caution = document.createElement('span');
+    caution.className = 'caution';
+    caution.textContent = item.caution;
+    row.append(caution);
+  }
   return row;
 }
 
@@ -139,6 +175,98 @@ testButton.addEventListener('click', () => {
         break;
     }
   });
+});
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function stepRow(step: PracticeStep): HTMLLIElement {
+  const row = el('li', 'step');
+  row.dataset.ok = String(step.ok);
+  if (step.check) row.dataset.check = 'true';
+  const mark = el('span', 'mark', step.ok ? '✓' : '✗');
+  mark.setAttribute('aria-hidden', 'true');
+  const title = el('strong', '', step.title);
+  const outcome = el('span', 'outcome', step.ok ? (step.check ? 'Rule held' : 'Done') : 'Failed');
+  const where = el('span', 'where', step.where);
+  row.append(mark, title, where, outcome, el('span', 'detail', step.detail));
+  return row;
+}
+
+function paper(doc: PracticeDocument): HTMLElement {
+  const box = el('article', 'paper');
+  const head = el('header', '');
+  head.append(el('strong', '', `${doc.title} ${doc.number}`), el('span', 'practice', 'Practice'));
+  box.append(head, el('p', 'to', `To: ${doc.to}`));
+  if (doc.deliverTo) box.append(el('p', 'to', `Deliver to: ${doc.deliverTo.join(', ')}`));
+  const table = el('table', '');
+  const headRow = el('tr', '');
+  for (const heading of ['Qty', 'Code', 'Item', 'Each', 'Amount']) {
+    const cell = el('th', '', heading);
+    cell.scope = 'col';
+    headRow.append(cell);
+  }
+  const thead = el('thead', '');
+  thead.append(headRow);
+  const tbody = el('tbody', '');
+  for (const line of doc.lines) {
+    const tr = el('tr', '');
+    tr.append(
+      el('td', 'num', String(line.quantity)),
+      el('td', '', line.code),
+      el('td', '', line.description),
+      el('td', 'num', line.unit),
+      el('td', 'num', line.amount),
+    );
+    tbody.append(tr);
+  }
+  const tfoot = el('tfoot', '');
+  for (const total of doc.totals) {
+    const tr = el('tr', '');
+    const label = el('th', '', total.label);
+    label.scope = 'row';
+    label.colSpan = 4;
+    tr.append(label, el('td', 'num', total.value));
+    tfoot.append(tr);
+  }
+  table.append(thead, tbody, tfoot);
+  box.append(table);
+  return box;
+}
+
+function letter(email: PracticeEmail): HTMLElement {
+  const box = el('article', 'paper');
+  const head = el('header', '');
+  head.append(el('strong', '', email.label), el('span', 'practice', 'Not sent'));
+  box.append(head, el('p', 'to', `To: ${email.to}`), el('p', 'to', `Subject: ${email.subject}`), el('pre', '', email.body));
+  return box;
+}
+
+function renderPractice(result: TestOrderResult): void {
+  const failed = result.steps.filter((step) => !step.ok).length;
+  practiceResult.textContent = result.ok
+    ? `All ${result.steps.length} steps passed. Three practice items are now on the list at the top of this page, and on the Admin, Stripe and Xero tabs. Mark each one as opened to watch the counts go down.`
+    : `${failed} of ${result.steps.length} steps failed. The failed ones are marked below.`;
+  practiceSteps.replaceChildren(...result.steps.map(stepRow));
+  practicePapers.replaceChildren(...result.documents.map(paper), ...result.emails.map(letter));
+  practiceBox.hidden = false;
+}
+
+practiceButton.addEventListener('click', () => {
+  practiceButton.disabled = true;
+  practiceResult.textContent = 'Running…';
+  void window.hub
+    .runTestOrder()
+    .then(renderPractice, (error: unknown) => {
+      practiceResult.textContent = `The test order could not be run: ${error instanceof Error ? error.message : String(error)}`;
+    })
+    .finally(() => {
+      practiceButton.disabled = false;
+    });
 });
 
 window.hub.onNotices(renderNotices);

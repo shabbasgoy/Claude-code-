@@ -1,0 +1,151 @@
+import { describe, expect, test } from 'vitest';
+import { PracticeBooks, PracticeMail, PracticePayments } from '../src/engine/connectors';
+import { OrderFlow, StepRefused } from '../src/engine/flow';
+import type { Order } from '../src/engine/order';
+
+const order: Order = {
+  reference: 'Q-0001',
+  customer: { name: 'Jane Example', email: 'jane@customer.example', address: ['1 Example Street', 'Perth WA 6000'] },
+  supplier: { name: 'Practice Supplier Pty Ltd', email: 'orders@supplier.example' },
+  lines: [{ code: '000001', description: 'Example round sling', quantity: 2, priceIncGst: 3300, costExGst: 1850 }],
+  shippingIncGst: 0,
+};
+
+function setUp() {
+  const books = new PracticeBooks();
+  const payments = new PracticePayments();
+  const mail = new PracticeMail();
+  const flow = new OrderFlow(order, { books, payments, mail });
+  return { books, payments, mail, flow };
+}
+
+describe('OrderFlow', () => {
+  test('makes a quote in the books, numbered by the books', async () => {
+    const { flow, books } = setUp();
+    const quote = await flow.makeQuote();
+    expect(quote).toMatchObject({ type: 'quote', number: 'TEST-QU-0001', total: 6600 });
+    expect(books.saved).toEqual([quote]);
+  });
+
+  test('makes the invoice and emails it to the customer', async () => {
+    const { flow, mail } = setUp();
+    const { invoice, email } = await flow.sendInvoice();
+    expect(invoice).toMatchObject({ type: 'invoice', number: 'TEST-INV-0001', total: 6600 });
+    expect(mail.sent).toEqual([email]);
+    expect(email.to).toBe('jane@customer.example');
+  });
+
+  test('will not invoice the same order twice', async () => {
+    const { flow, books, mail } = setUp();
+    await flow.sendInvoice();
+    await expect(flow.sendInvoice()).rejects.toBeInstanceOf(StepRefused);
+    expect(books.saved).toHaveLength(1);
+    expect(mail.sent).toHaveLength(1);
+  });
+
+  test('will not look for a payment before there is an invoice', async () => {
+    const { flow } = setUp();
+    await expect(flow.confirmPayment()).rejects.toThrow('no invoice');
+  });
+
+  test('says the invoice is unpaid while no payment has arrived', async () => {
+    const { flow } = setUp();
+    await flow.sendInvoice();
+    await expect(flow.confirmPayment()).rejects.toThrow('No payment');
+  });
+
+  test('confirms a payment that matches the invoice', async () => {
+    const { flow, payments } = setUp();
+    const { invoice } = await flow.sendInvoice();
+    payments.receive(invoice.number, 6600);
+    expect(await flow.confirmPayment()).toMatchObject({ reference: 'TEST-INV-0001', amount: 6600, status: 'succeeded' });
+  });
+
+  test('will not accept a payment for a different amount', async () => {
+    const { flow, payments } = setUp();
+    const { invoice } = await flow.sendInvoice();
+    payments.receive(invoice.number, 660);
+    await expect(flow.confirmPayment()).rejects.toThrow('does not match');
+  });
+
+  test('will not accept a payment that has not gone through', async () => {
+    const { flow, payments } = setUp();
+    const { invoice } = await flow.sendInvoice();
+    payments.receive(invoice.number, 6600, 'pending');
+    await expect(flow.confirmPayment()).rejects.toThrow('has not gone through');
+  });
+
+  test('never sends a purchase order for an order that has not been paid', async () => {
+    const { flow, books, mail } = setUp();
+    await flow.sendInvoice();
+    await expect(flow.sendPurchaseOrder()).rejects.toBeInstanceOf(StepRefused);
+    expect(books.saved.map((doc) => doc.type)).toEqual(['invoice']);
+    expect(mail.sent).toHaveLength(1);
+  });
+
+  test('sends the purchase order to the supplier once the payment is confirmed', async () => {
+    const { flow, payments, mail } = setUp();
+    const { invoice } = await flow.sendInvoice();
+    payments.receive(invoice.number, 6600);
+    await flow.confirmPayment();
+    const { purchaseOrder, email } = await flow.sendPurchaseOrder();
+    expect(purchaseOrder).toMatchObject({ type: 'purchase-order', number: 'TEST-PO-0001', subtotalExGst: 3700 });
+    expect(email.to).toBe('orders@supplier.example');
+    expect(mail.sent.at(-1)).toEqual(email);
+  });
+
+  test('will not send the purchase order twice', async () => {
+    const { flow, payments, books } = setUp();
+    const { invoice } = await flow.sendInvoice();
+    payments.receive(invoice.number, 6600);
+    await flow.confirmPayment();
+    await flow.sendPurchaseOrder();
+    await expect(flow.sendPurchaseOrder()).rejects.toBeInstanceOf(StepRefused);
+    expect(books.saved.filter((doc) => doc.type === 'purchase-order')).toHaveLength(1);
+  });
+
+  test('does not email the customer when the books could not save the invoice', async () => {
+    const { flow, books, mail } = setUp();
+    books.failNext('Xero is not answering');
+    await expect(flow.sendInvoice()).rejects.toThrow('Xero is not answering');
+    expect(mail.sent).toEqual([]);
+  });
+
+  test('can try the invoice again after the books failed', async () => {
+    const { flow, books } = setUp();
+    books.failNext('Xero is not answering');
+    await flow.sendInvoice().catch(() => undefined);
+    expect((await flow.sendInvoice()).invoice.number).toBe('TEST-INV-0001');
+  });
+});
+
+describe('OrderFlow when an email does not go out', () => {
+  test('keeps the one invoice and only sends the email again', async () => {
+    const { flow, books, mail } = setUp();
+    mail.failNext('The mail server is not answering');
+    await expect(flow.sendInvoice()).rejects.toThrow('The mail server is not answering');
+    const { invoice } = await flow.sendInvoice();
+    expect(invoice.number).toBe('TEST-INV-0001');
+    expect(books.saved).toHaveLength(1);
+    expect(mail.sent).toHaveLength(1);
+  });
+
+  test('keeps the one purchase order and only sends the email again', async () => {
+    const { flow, payments, books, mail } = setUp();
+    const { invoice } = await flow.sendInvoice();
+    payments.receive(invoice.number, 6600);
+    await flow.confirmPayment();
+    mail.failNext('The mail server is not answering');
+    await flow.sendPurchaseOrder().catch(() => undefined);
+    await flow.sendPurchaseOrder();
+    expect(books.saved.filter((doc) => doc.type === 'purchase-order')).toHaveLength(1);
+    expect(mail.sent).toHaveLength(2);
+  });
+
+  test('will not make the quote twice', async () => {
+    const { flow, books } = setUp();
+    await flow.makeQuote();
+    await expect(flow.makeQuote()).rejects.toBeInstanceOf(StepRefused);
+    expect(books.saved).toHaveLength(1);
+  });
+});

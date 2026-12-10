@@ -3,8 +3,14 @@ import { TABS, layout, tabById } from '../src/main/tabs';
 import { decideNavigation } from '../src/main/navigation';
 
 describe('TABS', () => {
-  test('lists the six tabs in the order they are shown', () => {
-    expect(TABS.map((t) => t.id)).toEqual(['dashboard', 'website', 'admin', 'xero', 'stripe', 'mail']);
+  test('lists the seven tabs in the order they are shown', () => {
+    expect(TABS.map((t) => t.id)).toEqual(['dashboard', 'website', 'admin', 'xero', 'stripe', 'mail', 'claude']);
+  });
+  test('Claude is the real site, with a sign-in of its own', () => {
+    const claude = tabById('claude');
+    expect(claude).toMatchObject({ kind: 'site', url: 'https://claude.ai/', partition: 'persist:claude' });
+    const others = TABS.filter((tab) => tab.kind === 'site' && tab.id !== 'claude').map((tab) => (tab.kind === 'site' ? tab.partition : ''));
+    expect(others).not.toContain('persist:claude');
   });
   test('every site tab starts on a page it is allowed to stay on', () => {
     for (const tab of TABS) {

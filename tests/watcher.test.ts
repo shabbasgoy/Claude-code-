@@ -53,7 +53,7 @@ describe('MailWatcher', () => {
     const { watcher, alerts } = setUp([{ items: [quote(1), quote(2)], unreadMail: 2 }]);
     await watcher.check();
     await watcher.check();
-    expect(alerts).toEqual([{ title: '2 waiting from the website', body: '2 quote requests' }]);
+    expect(alerts).toEqual([{ title: '2 items waiting', body: '2 quote requests' }]);
   });
 
   test('announces an item that arrives later', async () => {
@@ -136,6 +136,64 @@ describe('MailWatcher', () => {
     const before = snapshots.length;
     await watcher.check();
     expect(snapshots).toHaveLength(before);
+  });
+});
+
+const practice = (kind: 'quote' | 'payment', at: string): HubItem =>
+  kind === 'quote'
+    ? { key: `practice:${at}:quote`, kind, customer: 'Jane Example', itemCount: 2, receivedAt: at, test: true }
+    : { key: `practice:${at}:payment`, kind, customer: 'Jane Example', amount: '$104.50', receivedAt: at, test: true };
+
+describe('MailWatcher practice items', () => {
+  const at = '2026-12-09T09:00:00Z';
+
+  test('lists practice items with the real ones, newest first, and leaves the mail count alone', async () => {
+    const { watcher, snapshots } = setUp([{ items: [quote(1)], unreadMail: 4 }]);
+    await watcher.check();
+    watcher.raise([practice('quote', at), practice('payment', at)]);
+    expect(watcher.snapshot.items.map((item) => item.key)).toEqual([`practice:${at}:quote`, `practice:${at}:payment`, 'mail:1']);
+    expect(watcher.snapshot.unreadMail).toBe(4);
+    expect(snapshots.at(-1)).toEqual(watcher.snapshot);
+  });
+
+  test('announces each practice item as practice', async () => {
+    const { watcher, alerts } = setUp([{ items: [], unreadMail: 0 }]);
+    watcher.raise([practice('quote', at), practice('payment', at)]);
+    expect(alerts).toEqual([
+      { key: `practice:${at}:quote`, title: 'Practice: New quote request', body: 'Jane Example · 2 items' },
+      { key: `practice:${at}:payment`, title: 'Practice: Payment received', body: '$104.50 · Jane Example' },
+    ]);
+  });
+
+  test('keeps practice items through the next look at the mailbox', async () => {
+    const { watcher } = setUp([{ items: [quote(1)], unreadMail: 1 }]);
+    watcher.raise([practice('quote', at)]);
+    await watcher.check();
+    expect(watcher.snapshot.items.map((item) => item.key)).toEqual([`practice:${at}:quote`, 'mail:1']);
+  });
+
+  test('keeps practice items on show when MailCraft is closed', async () => {
+    const { watcher } = setUp([new NotRunningError('closed')]);
+    watcher.raise([practice('quote', at)]);
+    await watcher.check();
+    expect(watcher.snapshot.items).toHaveLength(1);
+  });
+
+  test('takes an opened practice item off the list for good, without touching the mail count', async () => {
+    const { watcher } = setUp([{ items: [], unreadMail: 3 }]);
+    await watcher.check();
+    watcher.raise([practice('quote', at), practice('payment', at)]);
+    expect(watcher.open(`practice:${at}:quote`)).toMatchObject({ kind: 'quote', test: true });
+    await watcher.check();
+    expect(watcher.snapshot.items.map((item) => item.key)).toEqual([`practice:${at}:payment`]);
+    expect(watcher.snapshot.unreadMail).toBe(3);
+  });
+
+  test('replaces the last run’s practice items when the test is run again', () => {
+    const { watcher } = setUp([{ items: [], unreadMail: 0 }]);
+    watcher.raise([practice('quote', at)]);
+    watcher.raise([practice('quote', '2026-12-09T10:00:00Z')]);
+    expect(watcher.snapshot.items.map((item) => item.key)).toEqual(['practice:2026-12-09T10:00:00Z:quote']);
   });
 });
 

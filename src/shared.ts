@@ -42,16 +42,20 @@ export type WatchState =
   | { state: 'off'; reason: 'not-running' }
   | { state: 'off'; reason: 'problem'; message: string };
 
-/** One website quote request or order that has not been opened yet. */
+/** One thing that has not been opened yet: a website quote request or order, a Stripe payment, a Xero alert. */
 export interface NoticeItem {
   key: string;
-  kind: 'quote' | 'order';
+  kind: 'quote' | 'order' | 'payment' | 'xero-alert';
   title: string;
   detail: string;
   receivedAt: string;
+  /** A warning to show with the item, when there is one. */
+  caution?: string;
+  /** True for a practice item made by the test order. */
+  test?: boolean;
 }
 
-/** What the Dashboard shows under "New from the website". */
+/** What the Dashboard shows under "Waiting for you". */
 export interface Notices {
   watch: WatchState;
   items: NoticeItem[];
@@ -70,6 +74,44 @@ export type TestNotificationResult =
   | { state: 'unsupported' }
   | { state: 'failed'; message: string };
 
+/** One line of the practice order's story: something done, or a rule proved by trying to break it. */
+export interface PracticeStep {
+  title: string;
+  detail: string;
+  /** The program the step would happen in once the hub is connected to it. */
+  where: string;
+  ok: boolean;
+  /** True for a rule that was tested rather than a step that was taken. */
+  check?: true;
+}
+
+export interface PracticeDocument {
+  title: string;
+  number: string;
+  to: string;
+  deliverTo?: string[];
+  lines: { quantity: number; code: string; description: string; unit: string; amount: string }[];
+  totals: { label: string; value: string }[];
+}
+
+export interface PracticeEmail {
+  label: string;
+  to: string;
+  subject: string;
+  body: string;
+}
+
+/** What a practice run of one order produced. Nothing in it is real. */
+export interface TestOrderResult {
+  ok: boolean;
+  steps: PracticeStep[];
+  documents: PracticeDocument[];
+  emails: PracticeEmail[];
+  customer: string;
+  itemCount: number;
+  paid: string;
+}
+
 export interface HubApi {
   getState(): Promise<HubState>;
   onState(listener: (state: HubState) => void): void;
@@ -82,6 +124,8 @@ export interface HubApi {
   /** Opens a waiting item's email in MailCraft and takes it off the count. */
   openItem(key: string): Promise<OpenItemResult>;
   testNotification(): Promise<TestNotificationResult>;
+  /** Runs one made-up order through every step. Nothing is created, charged or emailed. */
+  runTestOrder(): Promise<TestOrderResult>;
 }
 
 export const CHANNELS = {
@@ -95,4 +139,5 @@ export const CHANNELS = {
   notices: 'hub:notices',
   openItem: 'hub:open-item',
   testNotification: 'hub:test-notification',
+  runTestOrder: 'hub:run-test-order',
 } as const;

@@ -1,11 +1,11 @@
-import { classifyMessage, type HubItem, type MailSummary } from './classify';
+import { allSenders, classifyMessage, type HubItem, type MailSummary, type Senders } from './classify';
 
 /** Asks the running mail program one thing and gives back its answer. */
 export type Ask = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 
 /** What one look at the mailbox found. */
 export interface MailboxReading {
-  /** Website quote requests and orders whose emails are unread. */
+  /** The items whose emails are unread. */
   items: HubItem[];
   /** Unread messages in the inboxes, of any kind. */
   unreadMail: number;
@@ -60,26 +60,42 @@ function summary(value: unknown): MailSummary | null {
   };
 }
 
+/** Whether the mail program's own checks say the sender may not be who the message claims. */
+function failedSenderCheck(message: unknown): boolean {
+  if (!isObject(message) || !Array.isArray(message.warnings)) return false;
+  return message.warnings.some((warning) => isObject(warning) && warning.kind === 'failedCheck');
+}
+
 /**
  * Looks at the mailbox through MailCraft's control port: how much mail is
- * unread, and which unread messages are website quote requests or orders.
- * Only reads; the owner's window, folder and selection are left as they are.
+ * unread, and which unread messages are ones the hub counts. Only reads; the
+ * owner's window, folder and selection are left as they are.
+ *
+ * `checked` remembers, by item key, whether an item's sender failed the mail
+ * server's checks, so each message is fetched for that once and not on every look.
  */
-export async function readMailbox(ask: Ask, websiteSenders: readonly string[]): Promise<MailboxReading> {
+export async function readMailbox(
+  ask: Ask,
+  senders: Senders,
+  checked: Map<string, boolean> = new Map(),
+): Promise<MailboxReading> {
   const found = inboxes(await ask('folder.list', {}));
   const items = new Map<string, HubItem>();
   const looked = new Set<number>();
 
-  const consider = (mail: MailSummary | null): void => {
+  const consider = (mail: MailSummary | null, fetched?: unknown): void => {
     if (!mail || looked.has(mail.id)) return;
     looked.add(mail.id);
     if (mail.read) return;
-    const item = classifyMessage(mail, websiteSenders);
-    if (item) items.set(item.key, item);
+    const item = classifyMessage(mail, senders);
+    if (!item) return;
+    // A message fetched whole already carries the verdict on its sender.
+    if (fetched !== undefined && !checked.has(item.key)) checked.set(item.key, failedSenderCheck(fetched));
+    items.set(item.key, item);
   };
 
   for (const inbox of found) {
-    for (const sender of websiteSenders) {
+    for (const sender of allSenders(senders)) {
       const list = await ask('mail.list', {
         folder: inbox.folder,
         account: inbox.account,
@@ -98,10 +114,22 @@ export async function readMailbox(ask: Ask, websiteSenders: readonly string[]): 
       for (const row of rows) {
         if (!isObject(row)) continue;
         for (const id of [...numbers(row.conversation), ...numbers(row.collapsed)]) {
-          if (!looked.has(id)) consider(summary(await ask('mail.get', { id })));
+          if (looked.has(id)) continue;
+          const message = await ask('mail.get', { id });
+          consider(summary(message), message);
         }
       }
     }
+  }
+
+  for (const item of items.values()) {
+    if (!checked.has(item.key) && item.mailId !== undefined) {
+      checked.set(item.key, failedSenderCheck(await ask('mail.get', { id: item.mailId })));
+    }
+    if (checked.get(item.key)) item.unverified = true;
+  }
+  for (const key of [...checked.keys()]) {
+    if (!items.has(key)) checked.delete(key);
   }
 
   return { items: [...items.values()], unreadMail: found.reduce((sum, inbox) => sum + inbox.unread, 0) };

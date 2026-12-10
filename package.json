@@ -36,6 +36,12 @@
     },
     "linux": {
       "target": "AppImage"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false
     }
   },
   "devDependencies": {

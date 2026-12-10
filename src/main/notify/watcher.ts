@@ -2,7 +2,7 @@ import { NotRunningError } from '../mailcraft';
 import { singleFlight } from '../single-flight';
 import type { HubItem } from './classify';
 import type { MailboxReading } from './mail-watch';
-import { ItemTracker, alertsFor, type Alert } from './tracker';
+import { ItemTracker, alertsFor, describeItem, type Alert } from './tracker';
 
 export type WatchStatus =
   | { state: 'starting' }
@@ -40,6 +40,8 @@ export interface WatcherDeps {
  */
 export class MailWatcher {
   private readonly tracker = new ItemTracker();
+  /** Practice items from the test order. They have no email, so the mailbox never adds or removes them. */
+  private practice: HubItem[] = [];
   private status: WatchStatus = { state: 'starting' };
   private unreadMail = 0;
   private told = '';
@@ -52,11 +54,25 @@ export class MailWatcher {
   }
 
   get snapshot(): WatchSnapshot {
-    return { status: this.status, items: this.tracker.items, unreadMail: this.unreadMail };
+    const items = [...this.practice, ...this.tracker.items].sort((a, b) => b.receivedAt.localeCompare(a.receivedAt));
+    return { status: this.status, items, unreadMail: this.unreadMail };
+  }
+
+  /** Puts practice items on the list, in place of any from an earlier run, and announces them. */
+  raise(items: readonly HubItem[]): void {
+    this.practice = [...items];
+    this.tell();
+    for (const item of items) this.deps.alert({ key: item.key, ...describeItem(item) });
   }
 
   /** Takes an item off the list because the owner is opening it; gives the item back, or null if it was not waiting. */
   open(key: string): HubItem | null {
+    const practised = this.practice.find((candidate) => candidate.key === key);
+    if (practised) {
+      this.practice = this.practice.filter((candidate) => candidate !== practised);
+      this.tell();
+      return practised;
+    }
     const item = this.tracker.items.find((candidate) => candidate.key === key);
     if (!item || !this.tracker.open(key)) return null;
     this.unreadMail = Math.max(0, this.unreadMail - 1);

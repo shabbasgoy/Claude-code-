@@ -9,6 +9,13 @@ function escapeHtml(text: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const PREFIX = 'data:text/html;charset=utf-8,';
+
+/** Whether an address is the "could not be loaded" page made below. */
+export function isErrorPage(url: string): boolean {
+  return url.startsWith(PREFIX);
+}
+
 export function errorPageUrl(tabLabel: string, failedUrl: string, reason: string): string {
   const html = `<!doctype html><meta charset="utf-8"><title>${escapeHtml(tabLabel)}</title>
 <style>
@@ -26,5 +33,5 @@ export function errorPageUrl(tabLabel: string, failedUrl: string, reason: string
   <p><a href="${escapeHtml(failedUrl)}">Try again</a></p>
   <code>${escapeHtml(reason)}</code>
 </main>`;
-  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+  return `${PREFIX}${encodeURIComponent(html)}`;
 }

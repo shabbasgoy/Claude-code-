@@ -8,6 +8,7 @@ import {
   type Notices,
   type OpenItemResult,
   type TestNotificationResult,
+  type TestOrderResult,
 } from '../shared';
 
 const api: HubApi = {
@@ -27,6 +28,7 @@ const api: HubApi = {
   },
   openItem: (key: string) => ipcRenderer.invoke(CHANNELS.openItem, key) as Promise<OpenItemResult>,
   testNotification: () => ipcRenderer.invoke(CHANNELS.testNotification) as Promise<TestNotificationResult>,
+  runTestOrder: () => ipcRenderer.invoke(CHANNELS.runTestOrder) as Promise<TestOrderResult>,
 };
 
 contextBridge.exposeInMainWorld('hub', api);

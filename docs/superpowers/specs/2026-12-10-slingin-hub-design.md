@@ -1,7 +1,7 @@
 # Slingin Equipment HUB: design
 
 Date: 2026-12-10
-Status: shell and notifications (6.6) built; engine and order dashboard not started; open items in section 10 unanswered
+Status: shell, notifications (6.6) and the engine's rules with practice connections (6.7) built; real Xero and Stripe connections and the order dashboard not started; open items in section 10 unanswered
 
 This repository is public. Nothing in it may contain customer names,
 addresses, prices, supplier costs, keys or tokens. Examples below use
@@ -290,9 +290,12 @@ What the owner asked for: a live number on the app's Dock icon that goes down
 as items are opened, and notifications that show as banners and stay in
 Notification Centre.
 
-- **An item** is an unread email from the website's orders address whose
-  subject is a quote request or a new order (section 3). Call: unread means
-  waiting; opened means read.
+- **An item** is an unread email of one of four kinds: a quote request or a
+  new order from the website's orders address (section 3), a payment notice
+  from Stripe, or a delivery-failure notice from Xero. The sender and the
+  subject line decide; other mail from those senders (Xero's copies of
+  outgoing invoices, for example) is not an item. Call: unread means waiting;
+  opened means read.
 - **Where the hub looks.** MailCraft's control port, every 20 seconds: the
   folder list for the inbox's unread count, and a search of the inbox for
   unread mail from the orders address. Both are read-only and do not move the
@@ -300,9 +303,15 @@ Notification Centre.
   the mail program the owner already signs in to. The cost is that nothing is
   seen while MailCraft is closed, so the hub starts MailCraft when the hub
   starts.
-- **Counts.** Dock badge and Dashboard tab: waiting items. Mail tab: unread
-  mail in the inbox. Xero and Stripe tabs have no badge until the engine is
-  connected to them.
+- **Counts.** Dock badge and Dashboard tab: all waiting items. Admin tab:
+  quote requests and orders. Stripe tab: payment notices. Xero tab: delivery
+  failures. Mail tab: unread mail in the inbox. Call: the Stripe and Xero
+  counts come from the emails those services send, because that needs no
+  connection to them. They are a stand-in until the engine is connected, and
+  miss anything those services do not email about.
+- **Unverified senders.** When MailCraft reports that an email failed its
+  sender checks the item is still shown, marked "sender not verified", rather
+  than hidden: a real order must never be dropped silently.
 - **Counting down.** Pressing Open on an item shows its email in MailCraft,
   marks it read and takes it off the count at once. Reading the email in
   MailCraft takes it off at the next look. If MailCraft could not open the
@@ -331,6 +340,34 @@ Limits, stated to the owner:
 The pieces (classifying an email, tracking what is waiting, deciding what to
 announce) take plain data in and give plain data out, so Stripe and Xero
 events from the engine can feed the same counts later.
+
+### 6.7 Engine rules and the test order (built, practice connections only)
+
+`src/engine/` holds the part of section 7 that needs no account: the sums, the
+documents, the emails and the rules, behind three small interfaces.
+
+- **Books** (Xero later): save a quote, invoice or purchase order and get its
+  number back. **Payments** (Stripe later): find the payment made against an
+  invoice. **Mail**: send one email.
+- **Documents.** The quote and invoice use the website's prices, GST
+  included, with delivery as its own line. The purchase order uses the
+  supplier's prices before GST, adds GST on top, and is addressed to the
+  supplier for delivery to the customer. Money is whole cents throughout.
+- **Rules, each with a test.** A document is made once. Payment is only
+  looked for after the invoice has gone out. A payment counts only when it
+  has gone through and equals the invoice total. No purchase order is made or
+  sent before that. If the books fail, no email goes out; if only the email
+  fails, the document is kept and the email alone is sent again.
+- **The test order** runs a made-up order through those steps with practice
+  connections that only remember what they were asked to do, tries to break
+  each rule on the way, and shows the documents and emails on the Dashboard.
+  It then raises three practice items so the badges and notifications can be
+  seen working. Practice documents are numbered `TEST-…`.
+
+Not built: the real Books, Payments and Mail connections, keeping an order's
+progress between runs, and the supplier's price list (7.6). The rule "never
+twice" (7.4) currently holds within one run only; it must be backed by stored
+state and Xero/Stripe references before anything real is sent.
 
 ## 7. The flow
 

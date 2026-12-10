@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { HubItem } from '../src/main/notify/classify';
-import { ItemTracker, alertsFor, describeItem } from '../src/main/notify/tracker';
+import { ItemTracker, alertsFor, describeItem, labelItem } from '../src/main/notify/tracker';
 
 const quote = (n: number, receivedAt = `2026-12-0${n}T09:00:00Z`): HubItem => ({
   key: `mail:${n}`,
@@ -72,7 +72,34 @@ describe('ItemTracker', () => {
   });
 });
 
+const payment = (n: number): HubItem => ({
+  key: `mail:${n}`,
+  kind: 'payment',
+  mailId: n,
+  amount: 'A$110.00',
+  customer: `Customer ${n}`,
+  receivedAt: `2026-12-0${n}T09:00:00Z`,
+});
+const xeroAlert = (n: number): HubItem => ({
+  key: `mail:${n}`,
+  kind: 'xero-alert',
+  mailId: n,
+  receivedAt: `2026-12-0${n}T09:00:00Z`,
+});
+
 describe('describeItem', () => {
+  test('describes a payment', () => {
+    expect(describeItem(payment(4))).toEqual({ title: 'Payment received', body: 'A$110.00 · Customer 4' });
+  });
+  test('describes an email the accounts service could not deliver', () => {
+    expect(describeItem(xeroAlert(5))).toEqual({
+      title: 'Xero could not deliver an email',
+      body: 'Open it to see which address failed',
+    });
+  });
+  test('says so when the sender could not be verified', () => {
+    expect(describeItem({ ...order(3), unverified: true }).title).toBe('New order SL-1003 (sender not verified)');
+  });
   test('describes a quote request', () => {
     expect(describeItem(quote(2))).toEqual({ title: 'New quote request', body: 'Customer 2 · 2 items' });
   });
@@ -97,17 +124,38 @@ describe('alertsFor', () => {
   });
   test('gives a single summary when many arrive at once', () => {
     expect(alertsFor({ initial: false, added: [quote(1), quote(2), quote(3), order(4)] })).toEqual([
-      { title: '4 new from the website', body: '3 quote requests and 1 order' },
+      { title: '4 new items', body: '3 quote requests and 1 order' },
     ]);
   });
   test('gives a single summary of what was already waiting at start-up', () => {
     expect(alertsFor({ initial: true, added: [quote(1), order(2), order(3)] })).toEqual([
-      { title: '3 waiting from the website', body: '1 quote request and 2 orders' },
+      { title: '3 items waiting', body: '1 quote request and 2 orders' },
     ]);
   });
   test('names only the kind that is present', () => {
     expect(alertsFor({ initial: true, added: [order(2)] })).toEqual([
-      { title: '1 waiting from the website', body: '1 order' },
+      { title: '1 item waiting', body: '1 order' },
     ]);
+  });
+  test('names every kind in a summary', () => {
+    expect(alertsFor({ initial: true, added: [quote(1), order(2), payment(3), payment(4), xeroAlert(5)] })).toEqual([
+      { title: '5 items waiting', body: '1 quote request, 1 order, 2 payments and 1 Xero alert' },
+    ]);
+  });
+});
+
+describe('practice items', () => {
+  const at = '2026-12-09T09:00:00Z';
+
+  test('are announced as practice', () => {
+    expect(
+      describeItem({ key: 'practice:1:payment', kind: 'payment', amount: '$104.50', customer: 'Jane Example', receivedAt: at, test: true }),
+    ).toEqual({ title: 'Practice: Payment received', body: '$104.50 · Jane Example' });
+  });
+
+  test('do not send the owner looking for an email that does not exist', () => {
+    expect(labelItem({ key: 'practice:1:xero-alert', kind: 'xero-alert', receivedAt: at, test: true }).detail).toBe(
+      'Practice alert: nothing really failed',
+    );
   });
 });

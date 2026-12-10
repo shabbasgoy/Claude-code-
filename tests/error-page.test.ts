@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { errorPageUrl } from '../src/main/error-page';
+import { errorPageUrl, isErrorPage } from '../src/main/error-page';
 
 function decode(url: string): string {
   return decodeURIComponent(url.replace(/^data:text\/html;charset=utf-8,/, ''));
@@ -16,5 +16,15 @@ describe('errorPageUrl', () => {
     const html = decode(errorPageUrl('Xero', 'https://go.xero.com/"><script>alert(1)</script>', 'x<b>'));
     expect(html).not.toContain('<script>');
     expect(html).not.toContain('<b>');
+  });
+});
+
+describe('isErrorPage', () => {
+  test('knows its own page', () => {
+    expect(isErrorPage(errorPageUrl('Xero', 'https://go.xero.com/', 'ERR_FAILED'))).toBe(true);
+  });
+  test('does not take a site for it', () => {
+    expect(isErrorPage('https://go.xero.com/')).toBe(false);
+    expect(isErrorPage('')).toBe(false);
   });
 });
