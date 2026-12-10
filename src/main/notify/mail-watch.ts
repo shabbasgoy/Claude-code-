@@ -135,9 +135,18 @@ export async function readMailbox(
   return { items: [...items.values()], unreadMail: found.reduce((sum, inbox) => sum + inbox.unread, 0) };
 }
 
-/** Shows one message in MailCraft's window, marks it read and brings MailCraft to the front. */
-export async function openMessage(ask: Ask, mailId: number): Promise<void> {
+/**
+ * Shows a message in MailCraft and marks it read. Once that has worked the
+ * email counts as opened: failing to bring MailCraft's window forward
+ * afterwards is reported, not treated as a failed open.
+ */
+export async function openMessage(ask: Ask, mailId: number): Promise<{ raised: boolean }> {
   await ask('mail.select', { id: mailId, elsewhere: true });
   await ask('mail.markRead', { ids: [mailId] });
-  await ask('ui.focus', {});
+  try {
+    await ask('ui.focus', {});
+    return { raised: true };
+  } catch {
+    return { raised: false };
+  }
 }

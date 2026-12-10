@@ -48,3 +48,61 @@ export function openGate(limit: number, perMs: number): (now: number) => boolean
     return true;
   };
 }
+
+/**
+ * Remembers that the app has been asked to quit, so the Mac window closes for
+ * real instead of hiding. A quit can be called off (a page with unsaved
+ * changes may refuse to close); once the app is in use again the intent is
+ * forgotten, so closing the window goes back to hiding it.
+ */
+export class QuitIntent {
+  private quitting = false;
+
+  begin(): void {
+    this.quitting = true;
+  }
+
+  resumed(): void {
+    this.quitting = false;
+  }
+
+  get active(): boolean {
+    return this.quitting;
+  }
+}
+
+/**
+ * Whether Back, Forward, Reload, Home and zoom from the menu should act on the
+ * hub's tabs: only when the hub window is there to be seen and no pop-up is
+ * in front, so nothing changes in a tab the owner is not looking at.
+ */
+export function shortcutsReachHub(hub: { visible: boolean; minimized: boolean; otherWindowInFront: boolean } | undefined): boolean {
+  return hub !== undefined && hub.visible && !hub.minimized && !hub.otherWindowInFront;
+}
+
+/** How many pop-up windows the tabs may have open between them. */
+export const MAX_POPUPS = 8;
+
+/** Whether a page may open one more window. A page stuck in a loop cannot fill the screen. */
+export function mayOpenPopup(open: number, limit: number = MAX_POPUPS): boolean {
+  return open < limit;
+}
+
+/** The button that lets a page be left, in `leaveQuestion`. */
+export const LEAVE = 0;
+
+/**
+ * What to ask when a page says it has unsaved changes and is about to be
+ * closed, reloaded or left. Without asking, the page's refusal would silently
+ * block the close; staying is the default so nothing is lost by a stray key.
+ */
+export function leaveQuestion() {
+  return {
+    type: 'question' as const,
+    buttons: ['Leave', 'Stay'],
+    defaultId: 1,
+    cancelId: 1,
+    message: 'Leave this page?',
+    detail: 'The page says it has changes that have not been saved.',
+  };
+}

@@ -52,6 +52,15 @@ export class AlertCentre {
     }
   }
 
+  /** Clears the alerts about items that are no longer waiting, however they stopped waiting. Summaries stay. */
+  keepOnly(waiting: ReadonlySet<string>): void {
+    for (const entry of [...this.live]) {
+      if (entry.key === undefined || waiting.has(entry.key)) continue;
+      this.live.delete(entry);
+      entry.posted.close();
+    }
+  }
+
   /** Clears every alert still showing. */
   dismissAll(): void {
     for (const entry of [...this.live]) {

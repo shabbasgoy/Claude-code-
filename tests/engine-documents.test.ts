@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { customerDocument, customerEmail, purchaseOrder, supplierEmail } from '../src/engine/documents';
+import { customerDocument, customerEmail, foreignFigures, purchaseOrder, supplierEmail } from '../src/engine/documents';
 import type { Order } from '../src/engine/order';
 
 const order: Order = {
@@ -97,5 +97,31 @@ describe('supplierEmail', () => {
     expect(email.body).toContain('Example Constructions Pty Ltd');
     expect(email.body).toContain('1 Example Street');
     expect(email.body).not.toContain('$104.50');
+  });
+});
+
+describe('foreignFigures', () => {
+  const invoice = { ...customerDocument('invoice', order), number: 'INV-0001' };
+  const po = { ...purchaseOrder(order), number: 'PO-0001' };
+
+  test('finds nothing foreign in the customer’s own email', () => {
+    expect(foreignFigures(customerEmail(order, invoice).body, invoice)).toEqual([]);
+  });
+
+  test('finds nothing foreign in the supplier’s own email', () => {
+    expect(foreignFigures(supplierEmail(order, po).body, po)).toEqual([]);
+  });
+
+  test('finds a supplier price in words meant for the customer', () => {
+    expect(foreignFigures('Each sling costs us $18.50 and $18.50 again', invoice)).toEqual(['$18.50']);
+  });
+
+  test('finds what the customer paid for a line in words meant for the supplier', () => {
+    expect(foreignFigures('They paid $66.00 plus $16.50 delivery', po)).toEqual(['$66.00', '$16.50']);
+  });
+
+  test('is not fooled by one figure sitting inside another', () => {
+    expect(foreignFigures('Total $137.00', po)).toEqual(['$137.00']);
+    expect(foreignFigures('Line $37.00', po)).toEqual([]);
   });
 });

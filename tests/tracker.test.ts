@@ -159,3 +159,30 @@ describe('practice items', () => {
     );
   });
 });
+
+describe('alertsFor when a sender could not be verified', () => {
+  const doubtful = (item: HubItem): HubItem => ({ ...item, unverified: true });
+
+  test('says so in the summary shown at start-up', () => {
+    expect(alertsFor({ initial: true, added: [doubtful(payment(1))] })).toEqual([
+      { title: '1 item waiting', body: '1 payment (sender not verified)' },
+    ]);
+  });
+
+  test('says so when every one of several is doubtful', () => {
+    expect(alertsFor({ initial: true, added: [doubtful(payment(1)), doubtful(payment(2))] })[0]?.body).toBe(
+      '2 payments (senders not verified)',
+    );
+  });
+
+  test('says how many when only some are doubtful', () => {
+    const added = [doubtful(payment(1)), payment(2), quote(3), doubtful(order(4)), order(5)];
+    expect(alertsFor({ initial: false, added })).toEqual([
+      { title: '5 new items', body: '1 quote request, 2 orders and 2 payments (2 senders not verified)' },
+    ]);
+  });
+
+  test('says nothing extra when every sender checked out', () => {
+    expect(alertsFor({ initial: true, added: [payment(1), payment(2)] })[0]?.body).toBe('2 payments');
+  });
+});

@@ -27,6 +27,7 @@ describe('runTestOrder', () => {
       'Purchase order held back until the payment is confirmed',
       'A payment for the wrong amount is not accepted',
       'Nothing is sent twice',
+      'Two requests at the same moment send one document',
       'Each side only sees its own prices',
     ]);
   });

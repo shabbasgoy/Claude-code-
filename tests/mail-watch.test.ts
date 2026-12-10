@@ -204,4 +204,28 @@ describe('openMessage', () => {
       { method: 'ui.focus', params: {} },
     ]);
   });
+
+  test('says MailCraft was brought forward', async () => {
+    const { ask } = fakeMailcraft({ folders: {} });
+    expect(await openMessage(ask, 41)).toEqual({ raised: true });
+  });
+
+  test('counts the email as opened when only bringing MailCraft forward failed', async () => {
+    const calls: string[] = [];
+    const ask: Ask = async (method) => {
+      calls.push(method);
+      if (method === 'ui.focus') throw new Error('MailCraft did not answer in time');
+      return {};
+    };
+    expect(await openMessage(ask, 41)).toEqual({ raised: false });
+    expect(calls).toEqual(['mail.select', 'mail.markRead', 'ui.focus']);
+  });
+
+  test('still fails when the email could not be shown', async () => {
+    const ask: Ask = async (method) => {
+      if (method === 'mail.select') throw new Error('no such message');
+      return {};
+    };
+    await expect(openMessage(ask, 41)).rejects.toThrow('no such message');
+  });
 });

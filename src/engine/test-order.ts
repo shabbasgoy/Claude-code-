@@ -1,6 +1,6 @@
 import type { PracticeDocument, PracticeEmail, PracticeStep, TestOrderResult } from '../shared';
 import { PracticeBooks, PracticeMail, PracticePayments } from './connectors';
-import type { Numbered, OrderDocument } from './documents';
+import { foreignFigures, type Numbered, type OrderDocument } from './documents';
 import { OrderFlow, StepRefused } from './flow';
 import { formatAud } from './money';
 import type { Order } from './order';
@@ -32,7 +32,6 @@ export async function runTestOrder(order: Order = PRACTICE_ORDER): Promise<TestO
   const books = new PracticeBooks();
   const payments = new PracticePayments();
   const mail = new PracticeMail();
-  const flow = new OrderFlow(order, { books, payments, mail });
 
   const steps: PracticeStep[] = [];
   const documents: PracticeDocument[] = [];
@@ -49,6 +48,7 @@ export async function runTestOrder(order: Order = PRACTICE_ORDER): Promise<TestO
 
   let paid = formatAud(0);
   try {
+    const flow = new OrderFlow(order, { books, payments, mail });
     const itemCount = order.lines.length;
     done('Website', 'Quote request received from the website', `${order.customer.name} asked for a quote on ${itemCount} ${itemCount === 1 ? 'item' : 'items'}.`);
 
@@ -95,16 +95,32 @@ export async function runTestOrder(order: Order = PRACTICE_ORDER): Promise<TestO
       () => books.saved.length === savedBefore && mail.sent.length === sentBefore,
     );
 
-    const customerSide = JSON.stringify([show('Quote', quote), show('Invoice', invoice), toCustomer]);
-    const supplierSide = JSON.stringify([show('Purchase order', purchaseOrder), toSupplier]);
-    const supplierFigures = [...order.lines.map((line) => line.costExGst), purchaseOrder.subtotalExGst, purchaseOrder.total].map(formatAud);
-    const customerFigures = [...order.lines.map((line) => line.priceIncGst), invoice.total].map(formatAud);
-    const separate = !supplierFigures.some((figure) => customerSide.includes(figure)) && !customerFigures.some((figure) => supplierSide.includes(figure));
+    // The same order again, on a second set of practice connections, asked for its invoice twice at once.
+    const again = { books: new PracticeBooks(), payments: new PracticePayments(), mail: new PracticeMail() };
+    const twin = new OrderFlow(order, again);
+    const together = await Promise.allSettled([twin.sendInvoice(), twin.sendInvoice()]);
+    const refusals = together.filter((result) => result.status === 'rejected' && result.reason instanceof StepRefused).length;
+    const sentOnce = refusals === 1 && again.books.saved.length === 1 && again.mail.sent.length === 1;
+    steps.push({
+      title: 'Two requests at the same moment send one document',
+      detail: sentOnce
+        ? 'The invoice was asked for twice at the same instant, as a double click would. One invoice was made and emailed, and the second request was refused.'
+        : 'Two requests at once did NOT end with exactly one invoice. Do not rely on the hub until it is fixed.',
+      where: 'Hub',
+      ok: sentOnce,
+      check: true,
+    });
+
+    // Each document must be priced from its own list, and each email may quote only its own document.
+    const pricedFromWebsite = order.lines.every((line, index) => invoice.lines[index]?.unit === line.priceIncGst && quote.lines[index]?.unit === line.priceIncGst);
+    const pricedFromSupplier = order.lines.every((line, index) => purchaseOrder.lines[index]?.unit === line.costExGst);
+    const strays = [...foreignFigures(toCustomer.body, invoice), ...foreignFigures(toSupplier.body, purchaseOrder)];
+    const separate = pricedFromWebsite && pricedFromSupplier && strays.length === 0;
     steps.push({
       title: 'Each side only sees its own prices',
       detail: separate
-        ? 'The customer’s quote, invoice and email show the website’s prices and none of the supplier’s. The supplier’s purchase order and email show the supplier’s prices and nothing the customer paid.'
-        : 'A price meant for one side appeared in a document for the other. Do not rely on the hub until it is fixed.',
+        ? 'The quote and invoice are priced from the website’s prices and the purchase order from the supplier’s. Every dollar figure in the customer’s email comes from the invoice, and every one in the supplier’s email from the purchase order.'
+        : `A price meant for one side appeared in a document for the other${strays.length ? ` (${strays.join(', ')})` : ''}. Do not rely on the hub until it is fixed.`,
       where: 'Hub',
       ok: separate,
       check: true,

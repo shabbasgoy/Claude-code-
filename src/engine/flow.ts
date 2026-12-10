@@ -2,7 +2,7 @@ import type { Connections, Payment } from './connectors';
 import { customerDocument, customerEmail, purchaseOrder, supplierEmail } from './documents';
 import type { CustomerDocument, Email, Numbered, PurchaseOrder } from './documents';
 import { formatAud } from './money';
-import type { Order } from './order';
+import { checkOrder, type Order } from './order';
 
 /** A step was asked for at a time the rules do not allow it. Nothing was done. */
 export class StepRefused extends Error {
@@ -14,9 +14,10 @@ export class StepRefused extends Error {
 
 /**
  * One order, from quote to the supplier's purchase order. The rules it keeps:
- * each document is made once; the customer is invoiced before any payment is
- * looked for; and the supplier is never sent a purchase order until a payment
- * for the full invoice has gone through.
+ * each document is made once, even when asked for twice at the same moment;
+ * the customer is invoiced before any payment is looked for; and the supplier
+ * is never sent a purchase order until a payment for the full invoice, made
+ * against that invoice, has gone through.
  */
 export class OrderFlow {
   private quote: Numbered<CustomerDocument> | undefined;
@@ -25,19 +26,54 @@ export class OrderFlow {
   private payment: Payment | undefined;
   private order: Numbered<PurchaseOrder> | undefined;
   private orderEmail: Email | undefined;
+  private readonly details: Order;
+  private busy = false;
 
   constructor(
-    private readonly details: Order,
+    details: Order,
     private readonly connections: Connections,
-  ) {}
-
-  async makeQuote(): Promise<Numbered<CustomerDocument>> {
-    if (this.quote) throw new StepRefused(`Quote ${this.quote.number} has already been made for this order.`);
-    this.quote = await this.connections.books.save(customerDocument('quote', this.details));
-    return this.quote;
+  ) {
+    checkOrder(details);
+    // Its own copy: what is invoiced and what is ordered must be the same order, whatever the caller does with theirs.
+    this.details = structuredClone(details);
   }
 
-  async sendInvoice(): Promise<{ invoice: Numbered<CustomerDocument>; email: Email }> {
+  /**
+   * Runs one step, and refuses a second while it is under way. Without this,
+   * two requests arriving together (a double click, a retry) would both find
+   * nothing made yet and each make their own.
+   */
+  private async step<T>(work: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new StepRefused('Another step for this order is still under way.');
+    this.busy = true;
+    try {
+      return await work();
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  makeQuote(): Promise<Numbered<CustomerDocument>> {
+    return this.step(async () => {
+      if (this.quote) throw new StepRefused(`Quote ${this.quote.number} has already been made for this order.`);
+      this.quote = await this.connections.books.save(customerDocument('quote', this.details));
+      return this.quote;
+    });
+  }
+
+  sendInvoice(): Promise<{ invoice: Numbered<CustomerDocument>; email: Email }> {
+    return this.step(() => this.invoiceStep());
+  }
+
+  confirmPayment(): Promise<Payment> {
+    return this.step(() => this.paymentStep());
+  }
+
+  sendPurchaseOrder(): Promise<{ purchaseOrder: Numbered<PurchaseOrder>; email: Email }> {
+    return this.step(() => this.purchaseOrderStep());
+  }
+
+  private async invoiceStep(): Promise<{ invoice: Numbered<CustomerDocument>; email: Email }> {
     if (this.invoice && this.invoiceEmail) {
       throw new StepRefused(`Invoice ${this.invoice.number} has already been sent for this order.`);
     }
@@ -49,10 +85,13 @@ export class OrderFlow {
     return { invoice: this.invoice, email };
   }
 
-  async confirmPayment(): Promise<Payment> {
+  private async paymentStep(): Promise<Payment> {
     if (!this.invoice || !this.invoiceEmail) throw new StepRefused('There is no invoice for this order yet.');
     const payment = await this.connections.payments.find(this.invoice.number);
     if (!payment) throw new StepRefused(`No payment has arrived for ${this.invoice.number} yet.`);
+    if (payment.reference !== this.invoice.number) {
+      throw new StepRefused(`The payment found is for ${payment.reference}, not for ${this.invoice.number}.`);
+    }
     if (payment.status !== 'succeeded') {
       throw new StepRefused(`The payment for ${this.invoice.number} has not gone through (${payment.status}).`);
     }
@@ -65,7 +104,7 @@ export class OrderFlow {
     return payment;
   }
 
-  async sendPurchaseOrder(): Promise<{ purchaseOrder: Numbered<PurchaseOrder>; email: Email }> {
+  private async purchaseOrderStep(): Promise<{ purchaseOrder: Numbered<PurchaseOrder>; email: Email }> {
     if (!this.payment) {
       throw new StepRefused('The purchase order is not sent until the customer’s payment is confirmed.');
     }

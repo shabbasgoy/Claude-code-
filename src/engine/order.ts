@@ -29,3 +29,30 @@ export interface Order {
   /** Delivery charged to the customer (GST included); 0 when there is none. */
   shippingIncGst: number;
 }
+
+const wholeCents = (value: number): boolean => Number.isSafeInteger(value) && value >= 0;
+
+/**
+ * Refuses an order whose numbers cannot make a sound document: every quantity
+ * must be a whole number of at least one, and every price whole cents of zero
+ * or more. Sums made from anything else would be wrong in ways that are easy
+ * to miss on an invoice.
+ */
+export function checkOrder(order: Order): void {
+  if (order.lines.length === 0) throw new Error(`Order ${order.reference} has no items on it.`);
+  for (const line of order.lines) {
+    const what = line.code || line.description;
+    if (!Number.isSafeInteger(line.quantity) || line.quantity < 1) {
+      throw new Error(`Order ${order.reference}: the quantity of ${what} must be a whole number of 1 or more, not ${line.quantity}.`);
+    }
+    if (!wholeCents(line.priceIncGst)) {
+      throw new Error(`Order ${order.reference}: the price of ${what} must be whole cents of zero or more, not ${line.priceIncGst}.`);
+    }
+    if (!wholeCents(line.costExGst)) {
+      throw new Error(`Order ${order.reference}: the supplier cost of ${what} must be whole cents of zero or more, not ${line.costExGst}.`);
+    }
+  }
+  if (!wholeCents(order.shippingIncGst)) {
+    throw new Error(`Order ${order.reference}: the delivery charge must be whole cents of zero or more, not ${order.shippingIncGst}.`);
+  }
+}

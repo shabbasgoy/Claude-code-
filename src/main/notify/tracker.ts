@@ -120,6 +120,15 @@ function countsLine(items: readonly HubItem[]): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
+/** The line under a summary: how many of each kind, and a warning when any sender could not be verified. */
+function summaryBody(items: readonly HubItem[]): string {
+  const counts = countsLine(items);
+  const doubtful = items.filter((item) => item.unverified).length;
+  if (doubtful === 0) return counts;
+  if (doubtful === items.length) return `${counts} (${doubtful === 1 ? 'sender' : 'senders'} not verified)`;
+  return `${counts} (${plural(doubtful, 'sender', 'senders')} not verified)`;
+}
+
 /**
  * Decides what to announce for a change: nothing, one alert per new item, or
  * a single summary when the hub has just started or many arrived together.
@@ -128,10 +137,10 @@ export function alertsFor(change: ItemChange): Alert[] {
   const { added, initial } = change;
   if (added.length === 0) return [];
   if (initial) {
-    return [{ title: `${plural(added.length, 'item', 'items')} waiting`, body: countsLine(added) }];
+    return [{ title: `${plural(added.length, 'item', 'items')} waiting`, body: summaryBody(added) }];
   }
   if (added.length > INDIVIDUAL_ALERT_LIMIT) {
-    return [{ title: `${plural(added.length, 'new item', 'new items')}`, body: countsLine(added) }];
+    return [{ title: `${plural(added.length, 'new item', 'new items')}`, body: summaryBody(added) }];
   }
   return added.map((item) => ({ key: item.key, ...describeItem(item) }));
 }

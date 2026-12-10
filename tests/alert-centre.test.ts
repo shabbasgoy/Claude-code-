@@ -97,3 +97,23 @@ describe('AlertCentre', () => {
     }).not.toThrow();
   });
 });
+
+describe('AlertCentre.keepOnly', () => {
+  test('clears the alerts of items that are no longer waiting and keeps the rest', () => {
+    const { centre, posted } = setUp();
+    centre.show(forItem(1));
+    centre.show(forItem(2));
+    centre.show(summary);
+    centre.keepOnly(new Set(['mail:2']));
+    expect(posted.map((entry) => entry.closed)).toEqual([1, 0, 0]);
+  });
+
+  test('does not clear the same alert twice', () => {
+    const { centre, posted } = setUp();
+    centre.show(forItem(1));
+    centre.keepOnly(new Set());
+    centre.keepOnly(new Set());
+    centre.dismissAll();
+    expect(posted[0]?.closed).toBe(1);
+  });
+});

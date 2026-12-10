@@ -4,10 +4,12 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import {
   BaseWindow,
+  BrowserWindow,
   Menu,
   Notification,
   WebContentsView,
   app,
+  dialog,
   ipcMain,
   session,
   shell,
@@ -42,7 +44,16 @@ import { badgesFor, noticesFor } from './notify/present';
 import { practiceItems } from './notify/practice';
 import { MailWatcher, needsMailcraftStarted, type WatchSnapshot } from './notify/watcher';
 import { runTestOrder } from '../engine/test-order';
-import { closeAction, openGate, popupWindowOptions } from './shell-rules';
+import {
+  LEAVE,
+  QuitIntent,
+  closeAction,
+  leaveQuestion,
+  mayOpenPopup,
+  openGate,
+  popupWindowOptions,
+  shortcutsReachHub,
+} from './shell-rules';
 import { singleFlight } from './single-flight';
 import { TABS, layout, tabById, type SiteTab, type Tab } from './tabs';
 import { plainUserAgent } from './user-agent';
@@ -63,21 +74,35 @@ const pages = new Map<string, WebContentsView>();
 /** The program's own pages; only these may send it commands. */
 const trusted = new Set<WebContents>();
 let activeId = TABS[0]!.id;
-/** Set once the app has been asked to quit, so the window really closes then. */
-let quitting = false;
+/** Whether the app has been asked to quit, so the window really closes then. */
+const quit = new QuitIntent();
+/** How many pop-up windows the tabs have open between them. */
+let openPopups = 0;
 /** The address a tab was trying to reach when it last failed to load, by tab id. */
 const failedAddress = new Map<string, string>();
 /** A page may hand at most this many addresses to the normal browser in ten seconds. */
 const mayOpenOutside = openGate(5, 10_000);
 
-function openOutside(url: string): void {
+/**
+ * Opens an address in the owner's normal browser or mail program. What a page
+ * asks for is rate limited; the owner's own "open in browser" button is not,
+ * so a page can never use up the owner's allowance.
+ */
+function openOutside(url: string, askedBy: 'page' | 'owner' = 'page'): void {
   try {
     const { protocol } = new URL(url);
     if (protocol !== 'https:' && protocol !== 'http:' && protocol !== 'mailto:') return;
-    if (mayOpenOutside(Date.now())) void shell.openExternal(url);
+    if (askedBy === 'owner' || mayOpenOutside(Date.now())) void shell.openExternal(url);
   } catch {
     // Not an address: nothing to open.
   }
+}
+
+/** Asks whether a page that says it has unsaved changes may be left. */
+function mayLeave(contents: WebContents): boolean {
+  const parent = BrowserWindow.fromWebContents(contents) ?? (window?.isVisible() ? window : undefined);
+  const choice = parent ? dialog.showMessageBoxSync(parent, leaveQuestion()) : dialog.showMessageBoxSync(leaveQuestion());
+  return choice === LEAVE;
 }
 
 /** Keeps a signed-in tab, and any window it opens, on its own service. */
@@ -93,15 +118,27 @@ function guard(contents: WebContents, service: ServiceHosts): void {
   contents.on('will-redirect', (event, url) => {
     if (event.isMainFrame) check(event, url);
   });
+  // A page with unsaved changes may refuse to be closed, reloaded or left. Electron would then
+  // block the close without a word; ask instead, as a browser does.
+  contents.on('will-prevent-unload', (event) => {
+    if (mayLeave(contents)) event.preventDefault();
+  });
   contents.setWindowOpenHandler(({ url }) => {
     const decision = decidePopup(service, url);
     if (decision === 'window') {
+      if (!mayOpenPopup(openPopups)) return { action: 'deny' };
       return { action: 'allow', overrideBrowserWindowOptions: popupWindowOptions() };
     }
     if (decision === 'external') openOutside(url);
     return { action: 'deny' };
   });
-  contents.on('did-create-window', (child) => guard(child.webContents, service));
+  contents.on('did-create-window', (child) => {
+    openPopups += 1;
+    child.once('closed', () => {
+      openPopups = Math.max(0, openPopups - 1);
+    });
+    guard(child.webContents, service);
+  });
 }
 
 function prepareSession(partition: string): void {
@@ -226,7 +263,7 @@ function navigate(action: NavAction): void {
     if (address === showing) contents.reload();
     else void contents.loadURL(address);
   } else if (action === 'home') void contents.loadURL(tab.url);
-  else if (decideNavigation(tab, address) === 'stay') openOutside(address);
+  else if (decideNavigation(tab, address) === 'stay') openOutside(address, 'owner');
   // Give the keyboard back to the page, so a second press of Space or Enter does not press the button again.
   contents.focus();
 }
@@ -324,6 +361,8 @@ function sendNotices(snapshot: WatchSnapshot): void {
 /** Puts the new counts everywhere they show: the Dock icon, the tabs and the Dashboard. */
 function showCounts(snapshot: WatchSnapshot): void {
   app.setBadgeCount(snapshot.items.length);
+  // An item can stop waiting without being opened here (its email read in MailCraft, a practice run replaced).
+  alerts.keepOnly(new Set(snapshot.items.map((item) => item.key)));
   if (snapshot.items.length === 0) alerts.dismissAll();
   sendState();
   sendNotices(snapshot);
@@ -346,7 +385,9 @@ async function openItem(key: string): Promise<OpenItemResult> {
     return { state: 'opened' };
   }
   try {
-    await openMessage(askMailcraft, item.mailId);
+    // The email is shown and marked read by now; if MailCraft's window did not come forward, bring it the other way.
+    const { raised } = await openMessage(askMailcraft, item.mailId);
+    if (!raised) void showMailcraft();
   } catch (error) {
     if (error instanceof NotRunningError) {
       void showMailcraft();
@@ -405,7 +446,12 @@ function buildMenu(): void {
   const inHub =
     (action: () => void) =>
     (_item: unknown, focused: BaseWindow | undefined): void => {
-      if (!focused || focused === window) action();
+      const hub = window && {
+        visible: window.isVisible(),
+        minimized: window.isMinimized(),
+        otherWindowInFront: focused !== undefined && focused !== window,
+      };
+      if (shortcutsReachHub(hub)) action();
     };
   const template: MenuItemConstructorOptions[] = [
     ...(mac ? [{ role: 'appMenu' } as MenuItemConstructorOptions] : []),
@@ -458,6 +504,8 @@ function fromOwnPage(sender: WebContents): boolean {
 }
 
 function createWindow(): void {
+  // A window being opened means any earlier quit did not go through.
+  quit.resumed();
   window = new BaseWindow({
     width: 1440,
     height: 920,
@@ -477,7 +525,7 @@ function createWindow(): void {
 
   window.on('resize', arrange);
   window.on('close', (event) => {
-    if (!window || closeAction(process.platform, quitting) === 'close') return;
+    if (!window || closeAction(process.platform, quit.active) === 'close') return;
     // On a Mac the hub keeps running with its window out of sight; hiding it keeps every tab as it was.
     event.preventDefault();
     const closing = window;
@@ -507,9 +555,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.setName(APP_NAME);
   app.on('second-instance', () => revealHub(activeId));
-  app.on('before-quit', () => {
-    quitting = true;
-  });
+  app.on('before-quit', () => quit.begin());
 
   ipcMain.handle(CHANNELS.getState, (event) => (fromOwnPage(event.sender) ? currentState() : undefined));
   ipcMain.on(CHANNELS.select, (event, id: unknown) => {
@@ -533,6 +579,7 @@ if (!app.requestSingleInstanceLock()) {
     buildMenu();
     createWindow();
     app.on('activate', () => {
+      quit.resumed();
       if (!window) createWindow();
       else window.show();
     });

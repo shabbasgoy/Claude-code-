@@ -197,6 +197,41 @@ describe('MailWatcher practice items', () => {
   });
 });
 
+describe('MailWatcher when an item is opened while the mailbox is being read', () => {
+  test('reads again rather than put the mail count back up', async () => {
+    const alerts: Alert[] = [];
+    const answers: Array<(reading: MailboxReading) => void> = [];
+    let reads = 0;
+    const watcher = new MailWatcher({
+      read: () => {
+        reads += 1;
+        return new Promise<MailboxReading>((resolve) => answers.push(resolve));
+      },
+      alert: (alert) => alerts.push(alert),
+      changed: () => undefined,
+    });
+    const settle = async (reading: MailboxReading): Promise<void> => {
+      answers.shift()?.(reading);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    const first = watcher.check();
+    await settle({ items: [quote(1), quote(2)], unreadMail: 5 });
+    await first;
+
+    const second = watcher.check(); // this look starts before the item is opened…
+    expect(watcher.open('mail:1')).not.toBeNull(); // …and the owner opens one while it is under way
+    expect(watcher.snapshot.unreadMail).toBe(4);
+    await settle({ items: [quote(1), quote(2)], unreadMail: 5 }); // what the mailbox said before the open
+    await settle({ items: [quote(2)], unreadMail: 4 }); // what it says now
+    await second;
+
+    expect(reads).toBe(3);
+    expect(watcher.snapshot.unreadMail).toBe(4);
+    expect(watcher.snapshot.items).toEqual([quote(2)]);
+  });
+});
+
 describe('needsMailcraftStarted', () => {
   test('is true only when MailCraft is not there to ask', () => {
     expect(needsMailcraftStarted({ state: 'off', reason: 'not-running' })).toBe(true);

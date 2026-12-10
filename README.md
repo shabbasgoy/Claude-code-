@@ -12,6 +12,8 @@ Xero, Stripe and Claude as tabs, with MailCraft one click away.
 - Back, forward, reload, "tab home" and "open in my normal browser" buttons.
 - A link to somewhere outside a tab's own site opens in your normal browser,
   so a signed-in tab only ever shows its own site.
+- If a page has unsaved changes when you reload, leave or close it, the hub
+  asks "Leave this page?" first, as a browser would.
 - The Mail tab starts MailCraft, or brings it to the front if it is running.
 - The Dashboard lists what is waiting for you: website quote requests and
   orders, Stripe payment notices, and Xero's "could not deliver" notices.
@@ -126,7 +128,8 @@ step and shows the result:
 
 Between the steps it tries to break the rules and shows that each one held: no
 purchase order before the payment is confirmed, a short payment is not
-accepted, nothing is sent twice, and neither side sees the other's prices.
+accepted, nothing is sent twice (not even by a double click), and neither side
+sees the other's prices.
 
 It then puts three practice items on the waiting list (Admin, Stripe, Xero) so
 you can watch the numbers and notifications work. **Mark as opened** takes

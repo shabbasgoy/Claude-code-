@@ -149,3 +149,75 @@ describe('OrderFlow when an email does not go out', () => {
     expect(books.saved).toHaveLength(1);
   });
 });
+
+describe('OrderFlow when a step is asked for twice at the same moment', () => {
+  const outcomes = (results: PromiseSettledResult<unknown>[]) => results.map((result) => result.status).sort();
+
+  test('makes and emails one invoice', async () => {
+    const { flow, books, mail } = setUp();
+    const results = await Promise.allSettled([flow.sendInvoice(), flow.sendInvoice()]);
+    expect(outcomes(results)).toEqual(['fulfilled', 'rejected']);
+    expect(books.saved).toHaveLength(1);
+    expect(mail.sent).toHaveLength(1);
+  });
+
+  test('makes and emails one purchase order', async () => {
+    const { flow, payments, books, mail } = setUp();
+    const { invoice } = await flow.sendInvoice();
+    payments.receive(invoice.number, 6600);
+    await flow.confirmPayment();
+    const results = await Promise.allSettled([flow.sendPurchaseOrder(), flow.sendPurchaseOrder()]);
+    expect(outcomes(results)).toEqual(['fulfilled', 'rejected']);
+    expect(books.saved.filter((doc) => doc.type === 'purchase-order')).toHaveLength(1);
+    expect(mail.sent).toHaveLength(2);
+  });
+
+  test('makes one quote', async () => {
+    const { flow, books } = setUp();
+    const results = await Promise.allSettled([flow.makeQuote(), flow.makeQuote()]);
+    expect(outcomes(results)).toEqual(['fulfilled', 'rejected']);
+    expect(books.saved).toHaveLength(1);
+  });
+
+  test('refuses the second request rather than failing some other way', async () => {
+    const { flow } = setUp();
+    const [, second] = await Promise.allSettled([flow.sendInvoice(), flow.sendInvoice()]);
+    expect(second).toMatchObject({ status: 'rejected', reason: expect.any(StepRefused) });
+  });
+});
+
+describe('OrderFlow and the payment it is given', () => {
+  test('will not accept a payment made against a different invoice', async () => {
+    const books = new PracticeBooks();
+    const mail = new PracticeMail();
+    const payments = { find: async () => ({ id: 'pi_test_9999', reference: 'TEST-INV-9999', amount: 6600, status: 'succeeded' as const }) };
+    const flow = new OrderFlow(order, { books, payments, mail });
+    await flow.sendInvoice();
+    await expect(flow.confirmPayment()).rejects.toThrow('TEST-INV-9999');
+    await expect(flow.sendPurchaseOrder()).rejects.toBeInstanceOf(StepRefused);
+  });
+});
+
+describe('OrderFlow and the order it was given', () => {
+  test('builds the purchase order from the order as it was invoiced, whatever happens to the caller’s copy', async () => {
+    const mine = structuredClone(order);
+    const books = new PracticeBooks();
+    const payments = new PracticePayments();
+    const mail = new PracticeMail();
+    const flow = new OrderFlow(mine, { books, payments, mail });
+    const { invoice } = await flow.sendInvoice();
+    payments.receive(invoice.number, 6600);
+    await flow.confirmPayment();
+    mine.lines[0]!.quantity = 50;
+    mine.supplier.email = 'someone@else.example';
+    const { purchaseOrder, email } = await flow.sendPurchaseOrder();
+    expect(purchaseOrder.subtotalExGst).toBe(3700);
+    expect(email.to).toBe('orders@supplier.example');
+  });
+
+  test('will not start on an order that does not add up', () => {
+    const broken = structuredClone(order);
+    broken.lines[0]!.quantity = 0.5;
+    expect(() => new OrderFlow(broken, { books: new PracticeBooks(), payments: new PracticePayments(), mail: new PracticeMail() })).toThrow('quantity');
+  });
+});

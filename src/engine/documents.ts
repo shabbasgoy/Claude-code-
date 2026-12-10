@@ -1,5 +1,5 @@
 import { formatAud, gstInside, gstOnTop } from './money';
-import type { Customer, Order, Supplier } from './order';
+import { checkOrder, type Customer, type Order, type Supplier } from './order';
 
 export interface DocumentLine {
   code: string;
@@ -43,6 +43,7 @@ const BUSINESS = 'Slingin Equipment';
 
 /** A quote or an invoice: what the customer pays, at the website's prices. */
 export function customerDocument(type: 'quote' | 'invoice', order: Order): CustomerDocument {
+  checkOrder(order);
   const lines: DocumentLine[] = order.lines.map((line) => ({
     code: line.code,
     description: line.description,
@@ -60,6 +61,7 @@ export function customerDocument(type: 'quote' | 'invoice', order: Order): Custo
 
 /** What we buy from the supplier, at the supplier's prices, sent straight to the customer. */
 export function purchaseOrder(order: Order): PurchaseOrder {
+  checkOrder(order);
   const lines: DocumentLine[] = order.lines.map((line) => ({
     code: line.code,
     description: line.description,
@@ -124,6 +126,20 @@ export function supplierEmail(order: Order, document: Numbered<PurchaseOrder>): 
     BUSINESS,
   ].join('\n');
   return { to: order.supplier.email, subject: `Purchase order ${document.number} from ${BUSINESS}`, body };
+}
+
+/**
+ * The dollar amounts written in some words that do not come from the given
+ * document. An email about a document should quote that document and nothing
+ * else, so anything found here is a figure that leaked in from elsewhere.
+ * Whole amounts are compared, so $3.00 is never mistaken for part of $33.00.
+ */
+export function foreignFigures(text: string, document: OrderDocument): string[] {
+  const own = new Set(
+    [...document.lines.flatMap((line) => [line.unit, line.amount]), document.subtotalExGst, document.gst, document.total].map(formatAud),
+  );
+  const written = text.match(/\$[\d,]+\.\d{2}/g) ?? [];
+  return [...new Set(written.filter((figure) => !own.has(figure)))];
 }
 
 function lineText(line: DocumentLine): string {

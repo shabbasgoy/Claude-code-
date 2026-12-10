@@ -1,5 +1,15 @@
 import { describe, expect, test } from 'vitest';
-import { closeAction, openGate, popupWindowOptions } from '../src/main/shell-rules';
+import {
+  LEAVE,
+  MAX_POPUPS,
+  QuitIntent,
+  closeAction,
+  leaveQuestion,
+  mayOpenPopup,
+  openGate,
+  popupWindowOptions,
+  shortcutsReachHub,
+} from '../src/main/shell-rules';
 
 describe('closeAction', () => {
   test('on a Mac, closing the window only hides it, so every tab stays as it was', () => {
@@ -61,5 +71,67 @@ describe('openGate', () => {
     allow(500);
     allow(900);
     expect(allow(1001)).toBe(true);
+  });
+});
+
+describe('QuitIntent', () => {
+  test('is not quitting to begin with', () => {
+    expect(new QuitIntent().active).toBe(false);
+  });
+
+  test('is quitting once the app has been asked to quit', () => {
+    const intent = new QuitIntent();
+    intent.begin();
+    expect(intent.active).toBe(true);
+  });
+
+  test('forgets a quit that did not go through once the app is in use again', () => {
+    const intent = new QuitIntent();
+    intent.begin();
+    intent.resumed();
+    expect(closeAction('darwin', intent.active)).toBe('hide');
+  });
+});
+
+describe('shortcutsReachHub', () => {
+  test('when the hub window is showing and nothing else is in front', () => {
+    expect(shortcutsReachHub({ visible: true, minimized: false, otherWindowInFront: false })).toBe(true);
+  });
+
+  test('not while a pop-up window is in front', () => {
+    expect(shortcutsReachHub({ visible: true, minimized: false, otherWindowInFront: true })).toBe(false);
+  });
+
+  test('not while the hub window is hidden, so nothing changes out of sight', () => {
+    expect(shortcutsReachHub({ visible: false, minimized: false, otherWindowInFront: false })).toBe(false);
+  });
+
+  test('not while the hub window is in the Dock', () => {
+    expect(shortcutsReachHub({ visible: true, minimized: true, otherWindowInFront: false })).toBe(false);
+  });
+
+  test('not when there is no hub window', () => {
+    expect(shortcutsReachHub(undefined)).toBe(false);
+  });
+});
+
+describe('mayOpenPopup', () => {
+  test('lets a page open windows up to the limit', () => {
+    expect(mayOpenPopup(0)).toBe(true);
+    expect(mayOpenPopup(MAX_POPUPS - 1)).toBe(true);
+  });
+
+  test('refuses more once the limit is reached', () => {
+    expect(mayOpenPopup(MAX_POPUPS)).toBe(false);
+    expect(mayOpenPopup(MAX_POPUPS + 40)).toBe(false);
+  });
+});
+
+describe('leaveQuestion', () => {
+  test('asks before leaving a page with unsaved changes, and staying is the safe default', () => {
+    const question = leaveQuestion();
+    expect(question.buttons[LEAVE]).toBe('Leave');
+    expect(question.buttons[question.defaultId]).toBe('Stay');
+    expect(question.buttons[question.cancelId]).toBe('Stay');
   });
 });

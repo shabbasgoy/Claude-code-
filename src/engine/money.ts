@@ -12,6 +12,7 @@ export function gstOnTop(centsExGst: number): number {
 }
 
 export function formatAud(cents: number): string {
+  if (!Number.isSafeInteger(cents)) throw new Error(`An amount of money must be whole cents, not ${cents}.`);
   const sign = cents < 0 ? '-' : '';
   const whole = Math.floor(Math.abs(cents) / 100);
   const part = String(Math.abs(cents) % 100).padStart(2, '0');

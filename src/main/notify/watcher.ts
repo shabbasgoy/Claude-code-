@@ -23,6 +23,9 @@ export interface WatchSnapshot {
   unreadMail: number;
 }
 
+/** A look gives up re-reading after this many tries; the next timed look catches up. */
+const MAX_READS_PER_LOOK = 3;
+
 export interface WatcherDeps {
   /** Looks at the mailbox. Throws NotRunningError when the mail program is not there to ask. */
   read: () => Promise<MailboxReading>;
@@ -44,6 +47,8 @@ export class MailWatcher {
   private practice: HubItem[] = [];
   private status: WatchStatus = { state: 'starting' };
   private unreadMail = 0;
+  /** How many emails have been opened from the hub; a reading taken across one of these is out of date. */
+  private opens = 0;
   private told = '';
 
   /** Look at the mailbox now. Calls made while a look is under way share that look. */
@@ -76,6 +81,7 @@ export class MailWatcher {
     const item = this.tracker.items.find((candidate) => candidate.key === key);
     if (!item || !this.tracker.open(key)) return null;
     this.unreadMail = Math.max(0, this.unreadMail - 1);
+    this.opens += 1;
     this.tell();
     return item;
   }
@@ -83,7 +89,15 @@ export class MailWatcher {
   private async look(): Promise<void> {
     let reading: MailboxReading;
     try {
-      reading = await this.deps.read();
+      // An email opened while the mailbox was being read makes that reading out of date
+      // (it would put the count back up), so the mailbox is read again.
+      let opensBefore: number;
+      let reads = 0;
+      do {
+        opensBefore = this.opens;
+        reading = await this.deps.read();
+        reads += 1;
+      } while (opensBefore !== this.opens && reads < MAX_READS_PER_LOOK);
     } catch (error) {
       this.status =
         error instanceof NotRunningError

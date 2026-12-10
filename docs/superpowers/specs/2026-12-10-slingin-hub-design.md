@@ -316,6 +316,8 @@ Notification Centre.
   marks it read and takes it off the count at once. Reading the email in
   MailCraft takes it off at the next look. If MailCraft could not open the
   email, the item stays.
+- **Clearing.** A notification about an item is taken down when the item
+  stops waiting, whether it was opened from the hub or read in MailCraft.
 - **Announcing.** Each item is announced once. A few new items get one
   notification each; more than three at once, or whatever is already waiting
   when the hub starts, get a single summary. Opening an item clears its
@@ -353,11 +355,16 @@ documents, the emails and the rules, behind three small interfaces.
   included, with delivery as its own line. The purchase order uses the
   supplier's prices before GST, adds GST on top, and is addressed to the
   supplier for delivery to the customer. Money is whole cents throughout.
-- **Rules, each with a test.** A document is made once. Payment is only
+- **Rules, each with a test.** An order is checked when it is taken on (whole
+  quantities of one or more, prices in whole cents) and copied, so what is
+  invoiced and what is ordered are the same order. An order does one step at
+  a time: a second request while one is under way is refused, so a double
+  click cannot make two documents. A document is made once. Payment is only
   looked for after the invoice has gone out. A payment counts only when it
-  has gone through and equals the invoice total. No purchase order is made or
-  sent before that. If the books fail, no email goes out; if only the email
-  fails, the document is kept and the email alone is sent again.
+  was made against this invoice, has gone through and equals the invoice
+  total. No purchase order is made or sent before that. If the books fail, no
+  email goes out; if only the email fails, the document is kept and the email
+  alone is sent again. An email quotes only figures from its own document.
 - **The test order** runs a made-up order through those steps with practice
   connections that only remember what they were asked to do, tries to break
   each rule on the way, and shows the documents and emails on the Dashboard.
