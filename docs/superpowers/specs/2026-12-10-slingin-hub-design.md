@@ -116,6 +116,14 @@ Anti-goals (these would make it a failure even if it "works")
 
   It has everything both documents need, plus the Stripe payment reference.
 
+- Prices. The owner's rule: customers are charged the prices shown on the
+  website; the supplier is sent purchase orders at the prices Slingin has
+  agreed with the supplier. The website is the source of truth for both. Each
+  product has a public page at `slingin.com.au/p/<code>` that publishes its
+  code and retail price including GST in machine-readable form (checked: the
+  price there equals the price in a paid-order email). There are about 3,000
+  products. Supplier costs are not public; they appear only in paid-order
+  emails and inside the website admin.
 - Mailbox: Google Workspace. The owner reads it in MailCraft
   (github.com/UCSLabs/mailcraft), a native desktop mail program in public
   beta. MailCraft signs in to Google on the desktop, and when started with
@@ -309,9 +317,9 @@ section.
 1. A `Quote request: …` email arrives. The engine reads it into an order
    record numbered `Q-nnnn`.
 2. It finds or creates the customer in Xero and creates a draft invoice with
-   one line per item, matched to Xero's item list by product code. Where Xero
-   has a sale price for the code it is filled in; where it does not, the line
-   is left without a price and flagged.
+   one line per item. Each line's price is the website's current price for
+   that code, read from the product's public page at that moment. A code the
+   website does not show a price for is left without a price and flagged.
 3. The order sits in "Needs me: check prices". The owner fixes prices in the
    Xero tab if needed and adds the delivery address in the dashboard (the
    quote email has none), then clicks Approve and send. The invoice goes to
@@ -321,9 +329,10 @@ section.
    payment came through Stripe, the Stripe payment is linked on the order.
 5. On payment: the paid invoice is sent to the customer again as their
    receipt, and the purchase order is created and emailed to the supplier,
-   with costs from the purchase prices on Xero's items.
-6. If any line has no purchase price in Xero, or there is no delivery
-   address, the purchase order waits in "Needs me" instead.
+   with costs from the hub's supplier cost list (7.6).
+6. If any line has no supplier cost, or there is no delivery address, the
+   purchase order waits in "Needs me" instead, and the owner types the
+   missing cost on the order.
 
 Call: the hub creates a Xero invoice, not a Xero quote, at step 2. Reason:
 the owner described sending the customer a payment request straight away.
@@ -333,14 +342,33 @@ Calls for the rest of the quote path:
 - The invoice is due 7 days after it is sent (changeable in Settings).
 - The purchase order is built from the invoice as it stands in Xero when it
   is paid, not from the original request, so lines and quantities the owner
-  changed are respected. The Xero item code on each line is the supplier's
-  code.
+  changed are respected. Each line carries the product code, which is also
+  the supplier's code.
 - Freight on a quote is added by the owner as a line while checking prices.
 - An order can be cancelled from the dashboard at any point before payment.
   That voids the invoice in Xero (or deletes it if still a draft) and marks
   the order Cancelled. Nothing expires on its own; quotes awaiting payment
   for more than 14 days are shown in "Needs me" so the owner can chase or
   cancel them.
+
+Call: neither path depends on Xero's item list. Invoice and purchase order
+lines carry the product code, description, quantity and price themselves.
+Reason: the website, not Xero, holds the catalogue.
+
+### 7.6 Supplier cost list
+
+Quote requests carry no costs, so the hub keeps its own list of supplier cost
+by product code, stored locally and never in the repository. It is filled
+from:
+
+- every paid-order email, which states the cost of each item on it;
+- a price file the owner loads in Settings (the supplier's price list, or an
+  export from the website admin), replacing or adding to what is there;
+- a cost the owner types on an order when one is missing.
+
+Each cost remembers where it came from and when. A cost older than a period
+set in Settings (default 90 days) is still used but shown as "check" on the
+order before its purchase order is sent.
 
 ### 7.3 Holding and auto-sending
 
@@ -418,10 +446,12 @@ For the owner (none of these block planning the engine):
    which Xero account card payments are recorded against, and the sales and
    purchases accounts and GST settings to use. The bookkeeper may need to
    answer this.
-3. Whether Xero's item list holds the products with sale and purchase prices.
-   If it does not, the quote path still works but every quote needs prices
-   typed in Xero, and the purchase order waits for costs. A catalogue import
-   into Xero would then be a separate, later piece of work.
+3. Where a full list of supplier costs can come from: the supplier's price
+   file, an export from the website admin, or the website's builder adding
+   costs to the quote email as the order email already has. Without one, the
+   cost list fills only from paid orders and typing. The file's layout is
+   needed before the importer can be planned; the rest of the engine is not
+   blocked.
 4. The supplier email addresses purchase orders go to and who is copied.
 5. Whether some orders are collected from the supplier instead of delivered,
    and how that should appear on the purchase order.
