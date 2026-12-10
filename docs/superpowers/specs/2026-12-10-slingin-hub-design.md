@@ -605,10 +605,29 @@ Done so far (2026-12-10):
   These tests found two faults the unit tests could not (tabs covering the
   Back button on a narrower window, and sites being told they might use
   things they had never asked for), both fixed.
-- The rules those scenarios rest on were also broken on purpose, one small
-  change at a time (51 changes across the engine, the mail count, the
-  navigation and error-page rules). A unit test notices 50 of them; the one
-  left over changes nothing the owner could see.
+- The rules were also broken on purpose by a script, one small change at a
+  time (a comparison turned round, an "and" made an "or", a number moved by
+  one): 515 changes across the engine, the mail reading and counting, and
+  the navigation, window and error-page rules. The first such run found 92
+  changes no unit test noticed, and tests were added for every one that
+  changes what the owner would see. Now a unit test notices 477. The 38 left
+  are the made-up details of the practice order, sizes and colours of the
+  error page, three time limits, changes that make no difference to the
+  result, and the lines that run inside a web page to ask it about unsaved
+  work, which the app scenarios cover instead.
+- Reading the mailbox was also tried against the real MailCraft program,
+  shut off from the network, with its sample mailbox and made-up emails:
+  the plain view, each filter, conversations, every sort order, folded
+  groups, 210 notices from one sender and 1,010 unread emails. That is where
+  the filter fault was seen and its fix checked, and where the first fix was
+  found to refuse wrongly with "Show as Conversations" on. The Gmail
+  Categories layout was read from MailCraft's source, not tried against a
+  Gmail account. With MailCraft's assistant-only mode on, the hub's looks,
+  Open and bringing the window forward work unchanged and raise no question.
+- The unit tests run 99% of the lines and 94% of the branches of the rule
+  files (the engine, the notification pieces, the MailCraft, navigation,
+  window and error-page rules). The window code in `main.ts` and the hub's
+  own pages are not unit tested; the app scenarios drive those.
 - The engine was also run once on a real catalogue item at its real website
   price and supplier cost, outside the repository, still with the practice
   connections. Every step passed, and it showed a wording fault on invoices
