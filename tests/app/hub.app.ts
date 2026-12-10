@@ -1092,6 +1092,46 @@ describe('closing and quitting', () => {
     expect(await hub.askedInAll()).toEqual(['Leave Xero?', 'Leave Admin?']);
   });
 
+  test.each([
+    [
+      'by handing back a message, as older pages do',
+      () => {
+        window.onbeforeunload = () => 'There are unsaved changes.';
+      },
+    ],
+    [
+      'by only setting the warning text, without calling the close off',
+      () => {
+        window.addEventListener('beforeunload', (event) => {
+          event.returnValue = 'There are unsaved changes.';
+        });
+      },
+    ],
+  ])('a page that guards its work %s is asked about just the same', async (_how, guard) => {
+    await start();
+    const admin = await hub.openTab('admin');
+    await admin.evaluate(guard);
+    await admin.locator('#notes').click();
+    await admin.keyboard.type('half-typed');
+    // Out of sight, so only the hub's own question to the page can find the unsaved work
+    // before anything else has been closed.
+    const xero = await hub.openTab('xero');
+    await xero.locator('#notes').click();
+    await xero.keyboard.type('a reply in progress');
+    await hub.answer(STAY);
+
+    expect(await hub.quit(3000)).toBe(false);
+    expect(await hub.asked()).toEqual(['Leave Admin?']);
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
+    // The tab that guards nothing was not closed on the way to finding the one that does.
+    expect([admin.isClosed(), xero.isClosed()]).toEqual([false, false]);
+    expect(await xero.evaluate(() => (document.getElementById('notes') as HTMLTextAreaElement).value)).toBe('a reply in progress');
+    expect(await admin.evaluate(() => (document.getElementById('notes') as HTMLTextAreaElement).value)).toBe('half-typed');
+
+    await hub.answer(LEAVE);
+    expect(await hub.quit()).toBe(true);
+  });
+
   test('a page that is busy for a moment when the hub quits is still asked about, not closed', async () => {
     await start();
     const website = await hub.openTab('website');

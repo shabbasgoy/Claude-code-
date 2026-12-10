@@ -133,3 +133,33 @@ describe('isErrorPage', () => {
     expect(isErrorPage('')).toBe(false);
   });
 });
+
+describe('a history that begins with an error page', () => {
+  const A = 'https://go.xero.com/a';
+  const GONE = 'https://go.xero.com/gone';
+  const OOPS = failed(GONE);
+
+  test('Back never lands on it', () => {
+    expect(backFrom([OOPS, A], 1)).toBe(-1);
+  });
+
+  test('it is found for removal like any other left behind', () => {
+    expect(stalePages([OOPS, A, GONE, OOPS], 1)).toEqual([3, 0]);
+  });
+});
+
+describe('the longest address the error page will carry', () => {
+  const START = 'https://go.xero.com/';
+  const address = (length: number): string => START + 'a'.repeat(length - START.length);
+
+  test('an address of exactly 20,000 characters is still offered to try again', () => {
+    expect(address(20_000)).toHaveLength(20_000);
+    expect(decode(failed(address(20_000)))).toContain('<a href="' + address(20_000) + '">Try again</a>');
+  });
+
+  test('one character more, and the tab’s first page is offered instead', () => {
+    const html = decode(failed(address(20_001)));
+    expect(html).toContain('<a href="' + FIRST + '">Try again</a>');
+    expect(html).not.toContain(address(20_001));
+  });
+});

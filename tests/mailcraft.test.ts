@@ -3,6 +3,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   ControlError,
+  DEFAULT_CONTROL_PORT,
   NotRunningError,
   callControl,
   controlKeyPath,
@@ -73,7 +74,14 @@ function proofFor(key: string, nonce: string): string {
   return createHmac('sha256', key).update(`mailcraft-control-v1 ${nonce}`).digest('hex');
 }
 
-async function fakeMailcraft(opts: { proofKey?: string; reply?: (req: Record<string, unknown>) => object } = {}): Promise<Fake> {
+async function fakeMailcraft(
+  opts: {
+    proofKey?: string;
+    reply?: (req: Record<string, unknown>) => object;
+    /** The exact text to send back when asked for proof, in place of an honest answer. */
+    answerChallenge?: (nonce: string) => string;
+  } = {},
+): Promise<Fake> {
   const received: Array<Record<string, unknown>> = [];
   const sockets = new Set<Socket>();
   const server: Server = createServer((socket) => {
@@ -91,6 +99,10 @@ async function fakeMailcraft(opts: { proofKey?: string; reply?: (req: Record<str
         let res: object;
         if (req.method === 'auth.challenge') {
           const nonce = (req.params as { nonce: string }).nonce;
+          if (opts.answerChallenge) {
+            socket.write(opts.answerChallenge(nonce));
+            continue;
+          }
           res = { id: req.id, ok: true, result: { proof: proofFor(opts.proofKey ?? KEY, nonce) } };
         } else if (req.key !== KEY) {
           res = { id: req.id, ok: false, error: 'unauthorized' };
@@ -225,4 +237,64 @@ describe('openMailcraft', () => {
     expect(result.state).toBe('started');
     expect(started).toEqual(['/opt/mailcraft']);
   });
+});
+
+describe('callControl, line by line', () => {
+  const line = (reply: object): string => `${JSON.stringify(reply)}\n`;
+  const nonceOf = (request: Record<string, unknown> | undefined): string => (request?.params as { nonce: string }).nonce;
+
+  test('first asks for proof, with a fresh random number each time, and only then sends the request', async () => {
+    fake = await fakeMailcraft();
+    await callControl({ port: fake.port, key: KEY, method: 'app.status' });
+    await callControl({ port: fake.port, key: KEY, method: 'app.status' });
+    const [first, second, third] = fake.received;
+    expect(first).toMatchObject({ id: 0, method: 'auth.challenge' });
+    expect(first).not.toHaveProperty('key');
+    expect(second).toEqual({ id: 1, key: KEY, method: 'app.status', params: {} });
+    expect(nonceOf(first)).toMatch(/^[0-9a-f]{64}$/);
+    expect(nonceOf(third)).toMatch(/^[0-9a-f]{64}$/);
+    expect(nonceOf(third)).not.toBe(nonceOf(first));
+  });
+
+  test('reads two answers that arrive in one piece', async () => {
+    fake = await fakeMailcraft({
+      answerChallenge: (nonce) =>
+        line({ id: 0, ok: true, result: { proof: proofFor(KEY, nonce) } }) + line({ id: 1, ok: true, result: { mailbox: 'open' } }),
+    });
+    await expect(callControl({ port: fake.port, key: KEY, method: 'app.status' })).resolves.toEqual({ mailbox: 'open' });
+  });
+
+  test('takes an empty line for an answer it cannot read, rather than wait for a better one', async () => {
+    fake = await fakeMailcraft({ answerChallenge: () => '\n' });
+    await expect(callControl({ port: fake.port, key: KEY, method: 'app.status', timeoutMs: 400 })).rejects.toThrow(
+      'MailCraft sent an answer that could not be read',
+    );
+  });
+
+  test.each([
+    ['is not text', 1234],
+    ['is the wrong length', 'abcd'],
+    ['is not written in hexadecimal', 'z'.repeat(64)],
+    ['is missing', undefined],
+  ])('refuses a proof that %s, and keeps the key to itself', async (_what, proof) => {
+    fake = await fakeMailcraft({ answerChallenge: () => line({ id: 0, ok: true, result: { proof } }) });
+    const failure = await callControl({ port: fake.port, key: KEY, method: 'app.status' }).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ControlError);
+    expect((failure as Error).message).toContain('could not prove it is MailCraft');
+    expect(JSON.stringify(fake.received)).not.toContain(KEY);
+  });
+
+  test('refuses a right proof that comes marked as a failure', async () => {
+    fake = await fakeMailcraft({
+      answerChallenge: (nonce) => line({ id: 0, ok: false, result: { proof: proofFor(KEY, nonce) } }),
+    });
+    await expect(callControl({ port: fake.port, key: KEY, method: 'app.status' })).rejects.toThrow(
+      'could not prove it is MailCraft',
+    );
+    expect(JSON.stringify(fake.received)).not.toContain(KEY);
+  });
+});
+
+test('MailCraft is looked for on port 7991 unless the owner names another', () => {
+  expect(DEFAULT_CONTROL_PORT).toBe(7991);
 });

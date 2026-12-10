@@ -281,3 +281,30 @@ describe('siteMayUse', () => {
     expect(siteMayUse('')).toBe(false);
   });
 });
+
+describe('openGate with real clock times', () => {
+  // The hub hands it the time of day in milliseconds, which is a number in the trillions.
+  const NOW = 1_800_000_000_000;
+
+  test('still refuses more than the limit inside the time span', () => {
+    const allow = openGate(2, 10_000);
+    expect([allow(NOW), allow(NOW + 1), allow(NOW + 2)]).toEqual([true, true, false]);
+  });
+
+  test('counts an opening for the whole time span and not a moment longer', () => {
+    const allow = openGate(1, 1000);
+    allow(NOW);
+    expect(allow(NOW + 999)).toBe(false);
+    expect(allow(NOW + 1000)).toBe(true);
+  });
+});
+
+describe('the limits on pop-up windows', () => {
+  test('a tab may have eight of them open', () => {
+    expect(MAX_POPUPS).toBe(8);
+  });
+
+  test('a pop-up can be minimised, and keeps its menu bar out of the way', () => {
+    expect(popupWindowOptions()).toMatchObject({ minimizable: true, autoHideMenuBar: true });
+  });
+});

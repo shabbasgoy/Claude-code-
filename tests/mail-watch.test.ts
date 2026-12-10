@@ -229,3 +229,80 @@ describe('openMessage', () => {
     await expect(openMessage(ask, 41)).rejects.toThrow('no such message');
   });
 });
+
+describe('readMailbox, when MailCraft answers in a shape it does not know', () => {
+  const QUOTE = 'Quote request: Jane Example (2 items)';
+
+  test('says so plainly when there is no folder list at all', async () => {
+    const { ask } = fakeMailcraft({ folders: null });
+    await expect(readMailbox(ask, SENDERS)).rejects.toThrow('MailCraft sent a folder list the hub cannot read');
+  });
+
+  test('passes over an account or a folder it cannot make sense of, and still counts the rest', async () => {
+    const { ask, calls } = fakeMailcraft({
+      folders: {
+        accounts: [
+          null,
+          'an account',
+          { id: 'seven', folders: [{ id: 5, kind: 'inbox', unread: 9 }] },
+          { id: 3, folders: 'none' },
+          { id: 4, folders: [null, { id: 'x', kind: 'inbox', unread: 9 }, { id: 6, kind: 'inbox' }, { id: 7, kind: 'inbox', unread: 2 }] },
+        ],
+      },
+    });
+    // An inbox that gives no count of its unread mail adds nothing to the total.
+    expect((await readMailbox(ask, SENDERS)).unreadMail).toBe(2);
+    expect(calls.filter((call) => call.method === 'mail.list').map((call) => [call.params.account, call.params.folder])).toEqual([
+      [4, 6],
+      [4, 7],
+    ]);
+  });
+
+  test.each([
+    ['nothing', null],
+    ['something with no messages in it', {}],
+    ['messages that are not a list', { messages: 'none', unsearched: 0 }],
+  ])('says so plainly when asked for a list of messages and given %s', async (_what, list) => {
+    const ask: Ask = async (method) => (method === 'folder.list' ? { accounts: [account(1, 2, 1)] } : list);
+    await expect(readMailbox(ask, SENDERS)).rejects.toThrow('MailCraft sent a message list the hub cannot read');
+  });
+
+  test('passes over a row it cannot make sense of, and still finds the others', async () => {
+    const { ask } = fakeMailcraft({
+      ...oneInbox([
+        null,
+        'a row',
+        { id: 'forty', from: WEBSITE, subject: QUOTE, read: false },
+        { id: 43, subject: QUOTE, read: false },
+        { id: 44, from: WEBSITE, read: false },
+        row(45, QUOTE),
+      ]),
+      messages: { 45: { ...row(45, QUOTE), warnings: [] } },
+    });
+    const { items } = await readMailbox(ask, SENDERS);
+    expect(items.map((item) => item.mailId)).toEqual([45]);
+  });
+
+  test('names each item after the time its email was received, or failing that the time it was sent', async () => {
+    const { ask } = fakeMailcraft(
+      oneInbox([
+        { id: 41, from: WEBSITE, subject: QUOTE, read: false, received: '2026-12-01T10:00:41Z', date: '2026-12-01T09:59:00Z' },
+        { id: 42, from: WEBSITE, subject: QUOTE, read: false, received: 1764583200, date: '2026-12-01T09:58:00Z' },
+        { id: 43, from: WEBSITE, subject: QUOTE, read: false, date: 20261201 },
+      ]),
+    );
+    const { items } = await readMailbox(ask, SENDERS);
+    expect(items.map((item) => [item.key, item.receivedAt])).toEqual([
+      ['mail:41:2026-12-01T10:00:41Z', '2026-12-01T10:00:41Z'],
+      ['mail:42:2026-12-01T09:58:00Z', '2026-12-01T09:58:00Z'],
+      ['mail:43:', ''],
+    ]);
+  });
+
+  test('does not doubt a sender when the email carries no list of warnings at all', async () => {
+    const { ask } = fakeMailcraft(oneInbox([row(41, QUOTE)]));
+    const { items } = await readMailbox(ask, SENDERS);
+    expect(items).toHaveLength(1);
+    expect(items[0]?.unverified).toBeUndefined();
+  });
+});

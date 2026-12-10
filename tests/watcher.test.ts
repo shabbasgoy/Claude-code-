@@ -366,3 +366,18 @@ describe('needsMailcraftStarted', () => {
     expect(needsMailcraftStarted({ state: 'starting' })).toBe(false);
   });
 });
+
+describe('MailWatcher when the count of unread mail reaches nought', () => {
+  test('shows none when the mailbox has none', async () => {
+    const { watcher } = setUp([{ items: [], unreadMail: 0 }]);
+    await watcher.check();
+    expect(watcher.snapshot.unreadMail).toBe(0);
+  });
+
+  test('goes down to none when the only unread email is opened', async () => {
+    const { watcher } = setUp([{ items: [quote(1)], unreadMail: 1 }]);
+    await watcher.check();
+    watcher.open('mail:1');
+    expect(watcher.snapshot.unreadMail).toBe(0);
+  });
+});

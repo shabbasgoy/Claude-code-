@@ -186,3 +186,17 @@ describe('alertsFor when a sender could not be verified', () => {
     expect(alertsFor({ initial: true, added: [payment(1), payment(2)] })[0]?.body).toBe('2 payments');
   });
 });
+
+describe('alertsFor, at the point where one-by-one becomes a summary', () => {
+  test('three new items are still announced one by one', () => {
+    expect(alertsFor({ initial: false, added: [quote(1), quote(2), order(3)] }).map((alert) => alert.key)).toEqual([
+      'mail:1',
+      'mail:2',
+      'mail:3',
+    ]);
+  });
+
+  test('four are announced together', () => {
+    expect(alertsFor({ initial: false, added: [quote(1), quote(2), order(3), order(4)] })).toHaveLength(1);
+  });
+});
