@@ -27,6 +27,20 @@ describe('senderAddress', () => {
   test('gives nothing for text with no address', () => {
     expect(senderAddress('Undisclosed sender')).toBeNull();
   });
+  test('takes an address with a long display name in front of it', () => {
+    expect(senderAddress(`${'Jane Example and Sons '.repeat(20)}<jane@example.com>`)).toBe('jane@example.com');
+  });
+  // Before the fix each of these took seconds, with the hub frozen for as long.
+  test('turns away a bracketed sender made of thousands of @ signs at once', () => {
+    const started = performance.now();
+    expect(senderAddress(`<${'a@'.repeat(80_000)}`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+  test('turns away a bare sender made of thousands of @ signs at once', () => {
+    const started = performance.now();
+    expect(senderAddress(`${'a@'.repeat(80_000)} x`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(250);
+  });
 });
 
 describe('classifyMessage', () => {
@@ -128,6 +142,47 @@ describe('classifyMessage', () => {
     expect(
       classifyMessage(mail('Quote request: Jane Example (2 items)', 'orders@shop.example <x@elsewhere.example>'), SENDERS),
     ).toBeNull();
+  });
+  test('reads a name written with doubled spaces as if with single ones', () => {
+    expect(classifyMessage(mail('Quote request:  Jane   Example  (2  items)'), SENDERS)).toMatchObject({
+      kind: 'quote',
+      customer: 'Jane Example',
+      itemCount: 2,
+    });
+  });
+});
+
+// A sender's address can be forged, so anyone can put any subject in front of the hub. The hub reads
+// subjects while it is doing everything else, so a subject that is slow to read freezes the window,
+// again on every look. Before the fix these took from a third of a second to minutes.
+describe('classifyMessage, given a subject made to be slow to read', () => {
+  const PAYMENTS = 'Payments <notifications@payments.example>';
+  const timed = (subject: string, from?: string) => {
+    const started = performance.now();
+    const item = classifyMessage(mail(subject, from), SENDERS);
+    return { item, ms: performance.now() - started };
+  };
+
+  test('a quote request with thousands of spaces and no item count is turned away at once', () => {
+    const { item, ms } = timed(`Quote request:${' '.repeat(2_500)}x`);
+    expect(item).toBeNull();
+    expect(ms).toBeLessThan(250);
+  });
+  test('an order whose customer name has long runs of spaces is read at once', () => {
+    const { item, ms } = timed(`NEW ORDER SL-1000 — $110.00 — a${' '.repeat(30_000)}b${' '.repeat(30_000)}c`);
+    expect(item).toMatchObject({ kind: 'order', customer: 'a b c' });
+    expect(ms).toBeLessThan(250);
+  });
+  test('a payment notice with a long run of spaces and no "for" is turned away at once', () => {
+    const { item, ms } = timed(`Payment of $55.00 from a${' '.repeat(30_000)}b`, PAYMENTS);
+    expect(item).toBeNull();
+    expect(ms).toBeLessThan(250);
+  });
+  test('a very long subject of the right shape is still read at once', () => {
+    const name = 'Jane Example '.repeat(20_000).trim();
+    const { item, ms } = timed(`Quote request: ${name} (2 items)`);
+    expect(item).toMatchObject({ kind: 'quote', customer: name, itemCount: 2 });
+    expect(ms).toBeLessThan(250);
   });
 });
 

@@ -61,11 +61,17 @@ export interface XeroAlertItem extends ItemBase {
 export type HubItem = QuoteItem | OrderItem | PaymentItem | XeroAlertItem;
 export type ItemKind = HubItem['kind'];
 
+/** The longest "Name <address>" line the hub will read: room for a long display name and the longest address. */
+const LONGEST_SENDER = 1_000;
+
 /**
  * The address a message really came from: the part in angle brackets when
  * there is one, so a display name that merely looks like an address is ignored.
  */
 export function senderAddress(from: string): string | null {
+  // An address is at most 254 characters. Anything far longer is not a sender the hub knows, and
+  // the patterns below are slow on it (seconds for a line of tens of thousands of @ signs).
+  if (from.length > LONGEST_SENDER) return null;
   const bracketed = /<([^<>\s]+@[^<>\s]+)>\s*$/.exec(from)?.[1];
   if (bracketed) return bracketed.toLowerCase();
   if (from.includes('<')) return null;
@@ -108,7 +114,9 @@ export function classifyMessage(mail: MailSummary, senders: Senders): HubItem | 
   const sender = senderAddress(mail.from);
   if (!sender) return null;
 
-  const subject = mail.subject.trim();
+  // Runs of spaces become one space. The patterns below are slow on long runs (seconds for a few
+  // thousand spaces), and a subject can come from anyone.
+  const subject = mail.subject.trim().replace(/\s+/g, ' ');
   const receivedAt = mail.received ?? mail.date ?? '';
   // The time is part of the name so that a number the mail program ever reuses is not taken for an old item.
   const base = { key: `mail:${mail.id}:${receivedAt}`, mailId: mail.id, receivedAt };
