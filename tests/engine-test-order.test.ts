@@ -255,6 +255,11 @@ describe('wrongPaymentFor', () => {
     expect(wrongPaymentFor(1)).toEqual({ amount: 0, described: '$0.01 short' });
   });
 
+  test('is half short at exactly ten dollars, and ten dollars short from one cent more', () => {
+    expect(wrongPaymentFor(1000)).toEqual({ amount: 500, described: '$5.00 short' });
+    expect(wrongPaymentFor(1001)).toEqual({ amount: 1, described: '$10.00 short' });
+  });
+
   test('is too much when there is nothing to fall short of', () => {
     expect(wrongPaymentFor(0)).toEqual({ amount: 1000, described: '$10.00 too much' });
   });
@@ -280,5 +285,23 @@ describe('runTestOrder on a small order', () => {
     expect(wrong?.detail).toContain('The payment of $4.37 does not match the invoice total of $8.75.');
     expect(wrong?.detail).not.toContain('-$');
     expect(wrong?.detail).not.toContain('$10.00');
+  });
+});
+
+describe('runTestOrder in its wording and at its edges', () => {
+  const firstStep = async (order: Order): Promise<string> => (await runTestOrder(order)).steps[0]!.detail;
+
+  test('says "items" for several and "item" for one', async () => {
+    expect(await firstStep(PRACTICE_ORDER)).toBe('Jane Example asked for a quote on 2 items.');
+    expect(await firstStep({ ...PRACTICE_ORDER, lines: [PRACTICE_ORDER.lines[0]!] })).toBe('Jane Example asked for a quote on 1 item.');
+  });
+
+  test('carries a delivery charge of a single cent onto the customer’s papers, and still passes', async () => {
+    const result = await runTestOrder({ ...PRACTICE_ORDER, shippingIncGst: 1 });
+    expect(result.steps.filter((step) => !step.ok)).toEqual([]);
+    const [quote, invoice, order] = result.documents;
+    expect(quote!.lines).toHaveLength(PRACTICE_ORDER.lines.length + 1);
+    expect(invoice!.lines).toHaveLength(PRACTICE_ORDER.lines.length + 1);
+    expect(order!.lines).toHaveLength(PRACTICE_ORDER.lines.length);
   });
 });

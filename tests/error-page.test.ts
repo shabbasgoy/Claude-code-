@@ -15,6 +15,13 @@ describe('errorPageUrl', () => {
     expect(html).toContain('<a href="https://go.xero.com/">Try again</a>');
     expect(html).toContain('ERR_INTERNET_DISCONNECTED');
   });
+  test('is a page in its own right, which the browser reads as UTF-8', () => {
+    expect(failed('https://go.xero.com/').startsWith('data:text/html;charset=utf-8,')).toBe(true);
+  });
+  test('writes quotation marks in an address as text', () => {
+    const html = decode(failed('https://go.xero.com/?q=\'a\'&r="b"'));
+    expect(html).toContain('<a href="https://go.xero.com/?q=&#39;a&#39;&amp;r=&quot;b&quot;">Try again</a>');
+  });
   test('cannot be made to run markup hidden in an address', () => {
     const html = decode(errorPageUrl('Xero', 'https://go.xero.com/"><script>alert(1)</script>', 'x<b>', FIRST));
     expect(html).not.toContain('<script>');

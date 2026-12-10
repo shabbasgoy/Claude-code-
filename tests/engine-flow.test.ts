@@ -235,3 +235,24 @@ describe('OrderFlow and the order it was given', () => {
     expect(() => new OrderFlow(broken, { books: new PracticeBooks(), payments: new PracticePayments(), mail: new PracticeMail() })).toThrow('quantity');
   });
 });
+
+describe('OrderFlow when the invoice was made but its email never went', () => {
+  test('does not look for a payment, or order from the supplier, until the customer has been sent the invoice', async () => {
+    const { flow, payments, mail, books } = setUp();
+    mail.failNext('The mail server is not answering');
+    await flow.sendInvoice().catch(() => undefined);
+    payments.receive('TEST-INV-0001', 6600);
+
+    await expect(flow.confirmPayment()).rejects.toThrow('There is no invoice for this order yet.');
+    await expect(flow.sendPurchaseOrder()).rejects.toBeInstanceOf(StepRefused);
+    expect(books.saved.filter((doc) => doc.type === 'purchase-order')).toEqual([]);
+  });
+});
+
+describe('the practice payments', () => {
+  test('number each payment in turn, so two can be told apart', () => {
+    const payments = new PracticePayments();
+    expect(payments.receive('TEST-INV-0001', 100).id).toBe('pi_test_0001');
+    expect(payments.receive('TEST-INV-0001', 200).id).toBe('pi_test_0002');
+  });
+});

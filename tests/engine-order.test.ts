@@ -87,3 +87,19 @@ describe('formatAud', () => {
     expect(() => formatAud(Number.NaN)).toThrow('whole cents');
   });
 });
+
+describe('checkOrder naming the item at fault', () => {
+  test('uses the product code when there is one', () => {
+    const order = broken((o) => {
+      o.lines[0] = { ...o.lines[0]!, quantity: 0 };
+    });
+    expect(() => checkOrder(order)).toThrow('Order Q-0001: the quantity of 000001 must be a whole number of 1 or more, not 0.');
+  });
+
+  test('uses the description when there is no code', () => {
+    const order = broken((o) => {
+      o.lines[0] = { ...o.lines[0]!, code: '', quantity: 0 };
+    });
+    expect(() => checkOrder(order)).toThrow('Order Q-0001: the quantity of Example round sling must be a whole number of 1 or more, not 0.');
+  });
+});

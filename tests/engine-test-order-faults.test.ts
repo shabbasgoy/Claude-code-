@@ -12,7 +12,11 @@ type Fault =
   | 'invoice subtotal from supplier'
   | 'first payment lost'
   | 'second request emails again before it is refused'
-  | 'two requests at once each make an invoice';
+  | 'two requests at once each make an invoice'
+  | 'second of two requests at once saves an invoice before it is refused'
+  | 'second of two requests at once emails before it is refused'
+  | 'second of two requests at once fails for another reason'
+  | 'documents cannot be made';
 const fault = vi.hoisted(() => ({ kind: 'none' as Fault, flowsBuilt: 0 }));
 
 vi.mock('../src/engine/documents', async (importOriginal) => {
@@ -33,6 +37,7 @@ vi.mock('../src/engine/documents', async (importOriginal) => {
     return fault.kind === 'customer figure in supplier email' ? { ...email, body: `${email.body}\nCustomer paid $104.50` } : email;
   };
   const customerDocument: typeof real.customerDocument = (type, order) => {
+    if (fault.kind === 'documents cannot be made') throw new Error('The documents could not be made.');
     const made = real.customerDocument(type, order);
     if (fault.kind !== 'invoice subtotal from supplier' || type !== 'invoice') return made;
     return { ...made, subtotalExGst: real.purchaseOrder(order).subtotalExGst };
@@ -77,6 +82,17 @@ vi.mock('../src/engine/flow', async (importOriginal) => {
       if (fault.kind === 'two requests at once each make an invoice' && this.twin) {
         // No guard: each request finds nothing made yet and makes its own.
         return new real.OrderFlow(...this.given).sendInvoice();
+      }
+      if (this.twin && this.invoicesAskedFor === 2) {
+        const [order, connections] = this.given;
+        if (fault.kind === 'second of two requests at once saves an invoice before it is refused') {
+          const documents = await vi.importActual<typeof import('../src/engine/documents')>('../src/engine/documents');
+          await connections.books.save(documents.customerDocument('invoice', order));
+        }
+        if (fault.kind === 'second of two requests at once emails before it is refused') {
+          await connections.mail.send({ to: order.customer.email, subject: 'Sent a second time', body: 'This should never have gone.' });
+        }
+        if (fault.kind === 'second of two requests at once fails for another reason') throw new Error('The connection dropped.');
       }
       if (fault.kind === 'second request emails again before it is refused' && !this.twin && this.invoicesAskedFor === 2) {
         const [order, connections] = this.given;
@@ -160,5 +176,30 @@ describe('runTestOrder when the hub is at fault', () => {
     expect(failed(result)).toEqual([TOGETHER_STEP]);
     expect(result.steps.find((candidate) => candidate.title === TOGETHER_STEP)?.detail).toContain(WARNING);
     expect(result.ok).toBe(false);
+  });
+});
+
+describe('runTestOrder when a double click goes wrong in other ways', () => {
+  const faults: Fault[] = [
+    'second of two requests at once saves an invoice before it is refused',
+    'second of two requests at once emails before it is refused',
+    'second of two requests at once fails for another reason',
+  ];
+  test.each(faults)('fails when the %s', async (kind) => {
+    fault.kind = kind;
+    const result = await runTestOrder();
+    expect(failed(result)).toEqual([TOGETHER_STEP]);
+    expect(result.ok).toBe(false);
+  });
+});
+
+describe('runTestOrder when it cannot finish', () => {
+  test('reports the run as failed, says why, and counts nothing as paid', async () => {
+    fault.kind = 'documents cannot be made';
+    const result = await runTestOrder();
+    expect(result.ok).toBe(false);
+    const last = result.steps[result.steps.length - 1]!;
+    expect(last).toMatchObject({ title: 'The practice run stopped early', detail: 'The documents could not be made.', ok: false });
+    expect(result.paid).toBe('$0.00');
   });
 });
