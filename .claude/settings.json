@@ -15,7 +15,8 @@
   },
   "enabledPlugins": {
     "claude-mem@thedotmack": true,
-    "typescript-lsp@claude-plugins-official": true
+    "typescript-lsp@claude-plugins-official": true,
+    "code-review@claude-plugins-official": true
   },
   "enabledMcpjsonServers": ["codegraph"],
   "hooks": {
