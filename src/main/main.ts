@@ -26,7 +26,7 @@ import {
   type TestNotificationResult,
   type TestOrderResult,
 } from '../shared';
-import { backFrom, callsForErrorPage, errorPageUrl, isErrorPage, retryPlace, stalePages } from './error-page';
+import { backFrom, callsForErrorPage, callsForStoppedPage, errorPageUrl, isErrorPage, retryPlace, stalePages } from './error-page';
 import {
   DEFAULT_CONTROL_PORT,
   NotRunningError,
@@ -107,6 +107,8 @@ const PAGE_ANSWER_MS = 5000;
 const failedAddress = new Map<string, string>();
 /** A page may hand at most this many addresses to the normal browser in ten seconds. */
 const mayOpenOutside = openGate(5, 10_000);
+/** A page that closes itself has its tab opened again, but not for ever: a page that closes as soon as it loads would go round and round. */
+const mayOpenAgain = openGate(3, 10_000);
 
 /**
  * Opens an address in the owner's normal browser or mail program. What a page
@@ -168,7 +170,8 @@ function heardFrom(contents: WebContents): void {
  * is asked, since a form inside a frame can hold the unsaved changes.
  */
 function wouldObject(contents: WebContents): Promise<PageAnswer> {
-  if (contents.isDestroyed()) return Promise.resolve('agrees');
+  // A page that has stopped working has nothing left to lose, and would never answer.
+  if (contents.isDestroyed() || contents.isCrashed()) return Promise.resolve('agrees');
   const frames = contents.mainFrame.framesInSubtree;
   const unsaved = Promise.all(
     frames.map((frame) => frame.executeJavaScript(UNSAVED_CHANGES_PROBE).then((answer) => answer === true, () => false)),
@@ -332,6 +335,14 @@ function createSitePage(tab: SiteTab): WebContentsView {
     failedAddress.set(tab.id, url || tab.url);
     void contents.loadURL(errorPageUrl(tab.label, url || tab.url, description, tab.url));
   });
+  // A page whose own program has ended (it ran out of memory, say) would otherwise leave the tab blank.
+  contents.on('render-process-gone', (_event, details) => {
+    if (contents.isDestroyed()) return;
+    const url = contents.getURL();
+    if (!callsForStoppedPage(details.reason, url)) return;
+    failedAddress.set(tab.id, url);
+    void contents.loadURL(errorPageUrl(tab.label, url, details.reason, tab.url, 'stopped'));
+  });
   // Once a page has loaded, "could not be loaded" pages left behind in the history are only in the way of Back and Forward.
   contents.on('did-navigate', (_event, url) => {
     if (isErrorPage(url)) return;
@@ -379,7 +390,11 @@ function pageFor(tab: Tab): WebContentsView {
     made.webContents.once('destroyed', () => {
       if (pages.get(tab.id) !== made) return;
       pages.delete(tab.id);
-      if (window && !window.isDestroyed()) window.contentView.removeChildView(made);
+      if (!window || window.isDestroyed()) return;
+      window.contentView.removeChildView(made);
+      // A page can close itself ("you can close this window now"). When that was the tab on show,
+      // and the hub is not closing its pages itself, the tab gets its site again rather than a blank.
+      if (!closing && tab.id === activeId && mayOpenAgain(Date.now())) selectTab(tab.id);
     });
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading'] as const) {
       view.webContents.on(event as 'did-stop-loading', () => {
@@ -487,8 +502,8 @@ async function readControlKey(): Promise<string | null> {
 }
 
 /** Starts MailCraft's program, unless one this hub started a moment ago is still coming up. */
-const startMailcraft = startOnce((executable, args) => {
-  const child = spawn(executable, args, { detached: true, stdio: 'ignore' });
+const startMailcraft = startOnce((executable, args, env) => {
+  const child = spawn(executable, args, { detached: true, stdio: 'ignore', env: { ...process.env, ...env } });
   child.unref();
   return {
     ended: (then) => {

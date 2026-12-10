@@ -1027,6 +1027,89 @@ describe('a page that cannot be loaded', () => {
   });
 });
 
+describe('a page that goes away by itself', () => {
+  const chosenTab = async (): Promise<string | null> =>
+    (await hub.chrome()).locator('.tab[aria-selected="true"]').getAttribute('data-id');
+
+  test('a page that closes itself does not leave its tab empty: the tab opens on its site again', async () => {
+    await start();
+    const website = await hub.openTab('website');
+    await website.evaluate(() => {
+      location.href = '/thanks';
+    });
+    await eventually(async () => expect(await where(website)).toBe('slingin.com.au/thanks'));
+    // "You can close this window now", as a sign-out or a thank-you page does.
+    await website.evaluate(() => window.close()).catch(() => undefined);
+
+    const again = await hub.page((url) => url === 'https://slingin.com.au/');
+    await eventually(async () => expect(await where(again)).toBe('slingin.com.au/'));
+    expect(await chosenTab()).toBe('website');
+    // The buttons work on it as on any page.
+    const chrome = await hub.chrome();
+    await again.evaluate(() => {
+      location.href = '/products';
+    });
+    await eventually(async () => expect(await where(again)).toBe('slingin.com.au/products'));
+    await chrome.locator('#home').click();
+    await eventually(async () => expect(await where(again)).toBe('slingin.com.au/'));
+  });
+
+  test('a page that keeps closing itself is not opened again for ever', async () => {
+    await start();
+    await hub.openTab('website');
+    // Close whatever page the Website tab shows, as fast as the hub puts a new one there.
+    let closed = 0;
+    for (let round = 0; round < 40 && closed < 12; round += 1) {
+      const page = await hub.page((url) => url === 'https://slingin.com.au/').catch(() => null);
+      if (!page) break;
+      await page.evaluate(() => window.close()).catch(() => undefined);
+      closed += 1;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    // The hub gave up putting it back, and is none the worse: the tab opens again when chosen.
+    expect(closed).toBeLessThan(12);
+    await hub.openTab('dashboard');
+    const website = await hub.openTab('website');
+    expect(await where(website)).toBe('slingin.com.au/');
+  });
+
+  test('quitting does not wait for, or ask about, a page that has stopped working', async () => {
+    await start();
+    await hub.openTab('website');
+    await hub.crashPage('https://slingin.com.au/');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    expect(await hub.quit(3000)).toBe(true);
+    expect(await hub.askedInAll()).toEqual([]);
+  });
+
+  test('a tab whose page has stopped working says so, and Reload brings the page back', async () => {
+    await start();
+    await hub.openTab('website');
+    await hub.crashPage('https://slingin.com.au/');
+
+    await eventually(async () => expect(await hub.textOf('data:text/html')).toContain('Website stopped working'));
+    expect(await chosenTab()).toBe('website');
+    const chrome = await hub.chrome();
+    await chrome.locator('#reload').click();
+    await eventually(async () => expect(await hub.textOf('https://slingin.com.au/')).toContain('slingin.com.au/'));
+    expect(await hub.textOf('data:text/html')).toBeNull();
+  });
+
+  test('a page that stops working in a tab out of sight is put right too, and the tab on show is left alone', async () => {
+    await start();
+    await hub.openTab('website');
+    const xero = await hub.openTab('xero');
+    await xero.locator('#notes').click();
+    await xero.keyboard.type('a reply in progress');
+    await hub.crashPage('https://slingin.com.au/');
+
+    await eventually(async () => expect(await hub.textOf('data:text/html')).toContain('Website stopped working'));
+    expect(await chosenTab()).toBe('xero');
+    expect(await xero.locator('#notes').inputValue()).toBe('a reply in progress');
+  });
+});
+
 describe('the Mail tab', () => {
   test('choosing it brings MailCraft forward, each time it is chosen', async () => {
     await start({ mails: [] });
@@ -1048,11 +1131,17 @@ describe('the Mail tab', () => {
     try {
       const starts = path.join(folder, 'starts.log');
       const program = path.join(folder, 'stand-in-mailcraft.sh');
-      await writeFile(program, `#!/bin/sh\necho started >> '${starts}'\nsleep 12\n`, { mode: 0o755 });
+      await writeFile(
+        program,
+        `#!/bin/sh\necho "started assistant-only=$MAILCRAFT_CONTROL_AGENTS_ONLY with $*" >> '${starts}'\nsleep 12\n`,
+        { mode: 0o755 },
+      );
       const count = async (): Promise<number> => (await readFile(starts, 'utf8').catch(() => '')).split('\n').filter(Boolean).length;
       await start({ mailcraft: 'closed', env: { SLINGIN_HUB_MAILCRAFT: program, SLINGIN_HUB_START_MAILCRAFT: '1' } });
-      // The hub starts it by itself on finding it closed.
+      // The hub starts it by itself on finding it closed: on the port it watches, and set so that
+      // nothing is sent, deleted or saved through that port without the owner being asked.
       await eventually(async () => expect(await count()).toBe(1));
+      expect((await readFile(starts, 'utf8')).trim()).toBe(`started assistant-only=1 with --control ${hub.fake.port}`);
 
       const dashboard = await hub.dashboard();
       await eventually(async () => expect((await hub.watchLine()).openButtonShown).toBe(true));

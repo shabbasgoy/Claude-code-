@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { backFrom, callsForErrorPage, errorPageUrl, isErrorPage, retryPlace, stalePages } from '../src/main/error-page';
+import { backFrom, callsForErrorPage, callsForStoppedPage, errorPageUrl, isErrorPage, retryPlace, stalePages } from '../src/main/error-page';
 
 function decode(url: string): string {
   return decodeURIComponent(url.replace(/^data:text\/html;charset=utf-8,/, ''));
@@ -164,5 +164,50 @@ describe('the longest address the error page will carry', () => {
     const html = decode(failed(address(20_001)));
     expect(html).toContain('<a href="' + FIRST + '">Try again</a>');
     expect(html).not.toContain(address(20_001));
+  });
+});
+
+describe('the page shown for a tab that stopped working', () => {
+  const stopped = decode(errorPageUrl('Website', 'https://slingin.com.au/cart', 'crashed', 'https://slingin.com.au/', 'stopped'));
+
+  test('says that it stopped, not that it could not be reached', () => {
+    expect(stopped).toContain('<h1>Website stopped working</h1>');
+    expect(stopped).not.toContain('could not be loaded');
+    expect(stopped).not.toContain('internet connection');
+  });
+
+  test('says that what was typed and not saved is gone', () => {
+    expect(stopped).toContain('Anything typed into it that had not been saved is lost.');
+  });
+
+  test('offers the page it was on to load again', () => {
+    expect(stopped).toContain('<a href="https://slingin.com.au/cart">Load it again</a>');
+  });
+
+  test('is still one of the hub’s own pages', () => {
+    expect(isErrorPage(errorPageUrl('Website', 'https://slingin.com.au/cart', 'crashed', 'https://slingin.com.au/', 'stopped'))).toBe(true);
+  });
+});
+
+describe('callsForStoppedPage', () => {
+  const SITE = 'https://slingin.com.au/cart';
+
+  test.each(['crashed', 'oom', 'killed', 'abnormal-exit', 'launch-failed', 'integrity-failure'])(
+    'a page that ended with "%s" is replaced by the page that says so',
+    (reason) => {
+      expect(callsForStoppedPage(reason, SITE)).toBe(true);
+    },
+  );
+
+  test('a page that ended in the ordinary way is not', () => {
+    expect(callsForStoppedPage('clean-exit', SITE)).toBe(false);
+  });
+
+  test('nor is the hub’s own page, which would only go round for ever', () => {
+    expect(callsForStoppedPage('crashed', failed(SITE))).toBe(false);
+  });
+
+  test('nor is a page that had not got as far as an address', () => {
+    expect(callsForStoppedPage('crashed', '')).toBe(false);
   });
 });

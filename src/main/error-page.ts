@@ -58,8 +58,37 @@ export function stalePages(history: readonly string[], showing: number): number[
 /** The longest failed address the page will carry in its "Try again" link. A page's own address may not pass two million characters, and punctuation grows up to ninefold inside it. */
 const LONGEST_RETRY_ADDRESS = 20_000;
 
-/** The page shown in place of one that failed. "Try again" leads to the failed address, or to the tab's first page when that address is too long to carry. */
-export function errorPageUrl(tabLabel: string, failedUrl: string, reason: string, firstPage: string): string {
+/**
+ * Whether a page whose own program has ended should be replaced by the page that says it stopped.
+ * `reason` is the computer's word for how it ended; "clean-exit" is a page closing in the ordinary way.
+ */
+export function callsForStoppedPage(reason: string, url: string): boolean {
+  // Should the hub's own page be the one that stopped, answering with another would go round for ever.
+  return reason !== 'clean-exit' && url !== '' && !isErrorPage(url);
+}
+
+/** What the page in place of a failed one says, by what went wrong. */
+const WORDING = {
+  unreachable: { heading: 'could not be loaded', advice: 'Check the internet connection, then try again.', retry: 'Try again' },
+  stopped: {
+    heading: 'stopped working',
+    advice: 'The page ran into a problem and had to stop. Anything typed into it that had not been saved is lost.',
+    retry: 'Load it again',
+  },
+} as const;
+
+/**
+ * The page shown in place of one that failed: one that could not be reached, or one that stopped working.
+ * Its link leads to the failed address, or to the tab's first page when that address is too long to carry.
+ */
+export function errorPageUrl(
+  tabLabel: string,
+  failedUrl: string,
+  reason: string,
+  firstPage: string,
+  what: keyof typeof WORDING = 'unreachable',
+): string {
+  const words = WORDING[what];
   const retry = failedUrl.length <= LONGEST_RETRY_ADDRESS ? failedUrl : firstPage;
   const html = `<!doctype html><meta charset="utf-8"><title>${escapeHtml(tabLabel)}</title>
 <style>
@@ -72,9 +101,9 @@ export function errorPageUrl(tabLabel: string, failedUrl: string, reason: string
   code{font-size:.8rem;color:#6b7078}
 </style>
 <main>
-  <h1>${escapeHtml(tabLabel)} could not be loaded</h1>
-  <p>Check the internet connection, then try again.</p>
-  <p><a href="${escapeHtml(retry)}">Try again</a></p>
+  <h1>${escapeHtml(tabLabel)} ${words.heading}</h1>
+  <p>${words.advice}</p>
+  <p><a href="${escapeHtml(retry)}">${words.retry}</a></p>
   <code>${escapeHtml(reason)}</code>
 </main>`;
   return `${PREFIX}${encodeURIComponent(html)}`;

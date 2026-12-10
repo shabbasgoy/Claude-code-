@@ -173,8 +173,18 @@ export interface OpenDeps {
   readKey: () => Promise<string | null>;
   candidates: readonly string[];
   exists: (path: string) => Promise<boolean>;
-  launch: (executable: string, args: string[]) => void;
+  /** Starts the program with these arguments and these settings added to its environment. */
+  launch: (executable: string, args: string[], env: Record<string, string>) => void;
 }
+
+/**
+ * Settings MailCraft is started with. This one makes its control port take every request as an
+ * assistant's: reading, selecting and marking read (all the hub does) go ahead, while sending,
+ * deleting, saving to a file and the like are put to the owner in MailCraft's own window. So a
+ * program that got hold of the key file cannot do those behind the owner's back. It is a setting
+ * rather than a flag so that a MailCraft too old to know it starts as before.
+ */
+const START_SETTINGS = { MAILCRAFT_CONTROL_AGENTS_ONLY: '1' } as const;
 
 /** How long a MailCraft that was just started is given to come up before it may be started again. */
 const STARTING_ALLOWANCE_MS = 20_000;
@@ -186,16 +196,16 @@ const STARTING_ALLOWANCE_MS = 20_000;
  * program again once the one it started has ended, or has had its time to come up.
  */
 export function startOnce(
-  start: (executable: string, args: string[]) => { ended: (then: () => void) => void },
+  start: (executable: string, args: string[], env: Record<string, string>) => { ended: (then: () => void) => void },
   now: () => number,
   allowanceMs = STARTING_ALLOWANCE_MS,
-): (executable: string, args: string[]) => void {
+): (executable: string, args: string[], env: Record<string, string>) => void {
   let comingUp: { since: number } | undefined;
-  return (executable, args) => {
+  return (executable, args, env) => {
     if (comingUp && now() - comingUp.since < allowanceMs) return;
     const mine = { since: now() };
     comingUp = mine;
-    start(executable, args).ended(() => {
+    start(executable, args, env).ended(() => {
       if (comingUp === mine) comingUp = undefined;
     });
   };
@@ -214,7 +224,7 @@ export async function openMailcraft(deps: OpenDeps): Promise<OpenResult> {
   }
   for (const candidate of deps.candidates) {
     if (await deps.exists(candidate)) {
-      deps.launch(candidate, ['--control', String(deps.port)]);
+      deps.launch(candidate, ['--control', String(deps.port)], { ...START_SETTINGS });
       return { state: 'started', executable: candidate };
     }
   }

@@ -214,6 +214,21 @@ describe('openMailcraft', () => {
     expect(started).toEqual([{ exe: '/opt/mailcraft', args: ['--control', '1'] }]);
   });
 
+  test('starts it so that nothing is sent, deleted or saved through that port without the owner being asked', async () => {
+    const settings: Array<Record<string, string>> = [];
+    await openMailcraft({
+      port: 1,
+      readKey: async () => null,
+      candidates: ['/opt/mailcraft'],
+      exists: async () => true,
+      launch: (_exe, _args, env) => void settings.push(env),
+    });
+    // MailCraft's own setting for a control port that takes requests only as an assistant's:
+    // reading is free, anything that changes or sends is put to the owner in MailCraft's window.
+    // It is given as a setting, not a flag, so a MailCraft too old to know it still starts.
+    expect(settings).toEqual([{ MAILCRAFT_CONTROL_AGENTS_ONLY: '1' }]);
+  });
+
   test('says where it looked when MailCraft is not installed', async () => {
     const result = await openMailcraft({
       port: 1,
@@ -340,8 +355,8 @@ describe('startOnce', () => {
     const endings: Array<() => void> = [];
     let now = 1_800_000_000_000;
     const start = startOnce(
-      (executable, args) => {
-        started.push([executable, ...args].join(' '));
+      (executable, args, env) => {
+        started.push([...Object.entries(env).map(([name, value]) => `${name}=${value}`), executable, ...args].join(' '));
         return { ended: (then) => endings.push(then) };
       },
       () => now,
@@ -352,47 +367,47 @@ describe('startOnce', () => {
 
   test('starts the program, with what it was given', () => {
     const { start, started } = setUp();
-    start('/opt/mc', ['--control', '7991']);
-    expect(started).toEqual(['/opt/mc --control 7991']);
+    start('/opt/mc', ['--control', '7991'], { SETTING: 'on' });
+    expect(started).toEqual(['SETTING=on /opt/mc --control 7991']);
   });
 
   test('does not start it again while it is still coming up', () => {
     const { start, started, wait } = setUp();
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     wait(500);
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     wait(15_000);
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     expect(started).toHaveLength(1);
   });
 
   test('starts it again once the one it started has ended', () => {
     const { start, started, endings, wait } = setUp();
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     wait(500);
     endings[0]?.();
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     expect(started).toHaveLength(2);
   });
 
   test('gives a start twenty seconds to come up, and no longer', () => {
     const { start, started, wait } = setUp();
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     wait(19_999);
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     expect(started).toHaveLength(1);
     wait(1);
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     expect(started).toHaveLength(2);
   });
 
   test('is not thrown by an old start ending late, after a newer one has begun', () => {
     const { start, started, endings, wait } = setUp(1000);
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     wait(1000);
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     endings[0]?.();
-    start('/opt/mc', []);
+    start('/opt/mc', [], {});
     expect(started).toHaveLength(2);
   });
 });

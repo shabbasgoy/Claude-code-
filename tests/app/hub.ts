@@ -228,6 +228,28 @@ export class Hub {
     }, prefixes);
   }
 
+  /** Makes the page at an address stop working, as a page that has run out of memory does. */
+  async crashPage(address: string): Promise<void> {
+    await this.app.evaluate(({ webContents }, url) => {
+      const page = webContents.getAllWebContents().find((contents) => contents.getURL() === url);
+      if (!page) throw new Error('no page at ' + url);
+      page.forcefullyCrashRenderer();
+    }, address);
+  }
+
+  /**
+   * The words on the hub's page whose address starts as given, read by the hub itself, or null when
+   * there is no such page or it has stopped working. (Unlike a page handle, this still works for a
+   * page that had to be started afresh.)
+   */
+  textOf(addressStart: string): Promise<string | null> {
+    return this.app.evaluate(async ({ webContents }, start) => {
+      const page = webContents.getAllWebContents().find((contents) => contents.getURL().startsWith(start));
+      if (!page || page.isCrashed()) return null;
+      return (await page.executeJavaScript('document.body.innerText')) as string;
+    }, addressStart);
+  }
+
   /** How many windows the hub has open: its own, and the pop-ups its tabs opened. */
   windowCounts(): Promise<{ hub: number; popups: number }> {
     return this.app.evaluate(({ BaseWindow, BrowserWindow }) => {
