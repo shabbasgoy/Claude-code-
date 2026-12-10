@@ -1,0 +1,35 @@
+body { background: var(--ink); color: var(--text); overflow: hidden; user-select: none; }
+.strip { display: flex; align-items: stretch; height: 48px; border-bottom: 1px solid var(--line); }
+.brand {
+  display: flex; align-items: center; gap: 6px; padding: 0 18px 0 16px;
+  font-weight: 800; letter-spacing: 0.06em; font-size: 13px; white-space: nowrap;
+}
+.brand span { color: var(--accent); }
+.tabs { display: flex; align-items: stretch; flex: 1; min-width: 0; }
+.tab {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  padding: 0 18px; border: 0; background: transparent; color: var(--muted);
+  font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.tab:hover { color: var(--text); background: var(--ink-2); }
+.tab[aria-selected='true'] { color: var(--text); background: var(--ink-3); }
+.tab[aria-selected='true']::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--accent);
+}
+.tab kbd {
+  font: 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--muted); opacity: 0.7;
+}
+.tab:focus-visible { outline-offset: -3px; }
+.nav { display: flex; align-items: center; gap: 2px; padding: 0 10px; }
+.nav button {
+  display: grid; place-items: center; width: 32px; height: 32px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text); cursor: pointer;
+}
+.nav button:hover:not(:disabled) { background: var(--ink-3); }
+.nav button:disabled { color: #555b66; cursor: default; }
+.nav svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.nav .busy svg { animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .nav .busy svg { animation: none; } }
+@media (max-width: 1000px) { .tab kbd { display: none; } .tab { padding: 0 12px; } }

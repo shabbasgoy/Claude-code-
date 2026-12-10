@@ -1,0 +1,179 @@
+/**
+ * Starting MailCraft and talking to its control port.
+ *
+ * MailCraft is a separate native program. Started with `--control <port>` it listens on
+ * 127.0.0.1 and takes one JSON object per line, each answered with one line. Every request
+ * carries a key that MailCraft writes to a file in its settings folder while it runs.
+ * See docs/control-protocol.md in github.com/UCSLabs/mailcraft.
+ */
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createConnection, type Socket } from 'node:net';
+import nodePath from 'node:path';
+
+export const DEFAULT_CONTROL_PORT = 7991;
+
+type Env = Record<string, string | undefined>;
+
+function pathFor(platform: NodeJS.Platform): typeof nodePath.posix {
+  return platform === 'win32' ? nodePath.win32 : nodePath.posix;
+}
+
+/** The folder MailCraft keeps its preferences and its control key in. */
+export function settingsDir(platform: NodeJS.Platform, env: Env, home: string): string {
+  const p = pathFor(platform);
+  if (platform === 'win32') return p.join(env.APPDATA ?? p.join(home, 'AppData', 'Roaming'), 'MailCraft');
+  if (platform === 'darwin') return p.join(home, 'Library', 'Application Support', 'MailCraft');
+  return p.join(env.XDG_CONFIG_HOME ?? p.join(home, '.config'), 'mailcraft');
+}
+
+export function controlKeyPath(dir: string, port: number, platform: NodeJS.Platform): string {
+  return pathFor(platform).join(dir, `control-key.local-${port}`);
+}
+
+/** Where MailCraft's program file may be, most likely first. `mailcraft` alone means "on the PATH". */
+export function executableCandidates(platform: NodeJS.Platform, env: Env): string[] {
+  const p = pathFor(platform);
+  const found: string[] = [];
+  if (env.SLINGIN_HUB_MAILCRAFT) found.push(env.SLINGIN_HUB_MAILCRAFT);
+  if (platform === 'win32') {
+    for (const root of [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && p.join(env.LOCALAPPDATA, 'Programs')]) {
+      if (root) found.push(p.join(root, 'MailCraft', 'mailcraft.exe'));
+    }
+  } else if (platform === 'darwin') {
+    found.push('/Applications/MailCraft.app/Contents/MacOS/MailCraft');
+    if (env.HOME) found.push(p.join(env.HOME, 'Applications', 'MailCraft.app', 'Contents', 'MacOS', 'MailCraft'));
+  } else {
+    found.push('/usr/bin/mailcraft', '/usr/local/bin/mailcraft');
+    if (env.HOME) found.push(p.join(env.HOME, '.local', 'bin', 'mailcraft'));
+  }
+  return [...new Set(found)];
+}
+
+export class ControlError extends Error {
+  override name = 'ControlError';
+}
+
+export interface ControlCall {
+  port: number;
+  key: string;
+  method: string;
+  params?: Record<string, unknown>;
+  timeoutMs?: number;
+}
+
+interface Reply {
+  ok?: boolean;
+  result?: unknown;
+  error?: unknown;
+}
+
+/** Reads the socket one line at a time. */
+function lineReader(socket: Socket): () => Promise<string> {
+  let buffer = '';
+  let waiting: { resolve: (line: string) => void; reject: (e: Error) => void } | undefined;
+  let failure: Error | undefined;
+
+  const pump = (): void => {
+    if (!waiting) return;
+    const nl = buffer.indexOf('\n');
+    if (nl >= 0) {
+      const line = buffer.slice(0, nl);
+      buffer = buffer.slice(nl + 1);
+      const w = waiting;
+      waiting = undefined;
+      w.resolve(line);
+    } else if (failure) {
+      const w = waiting;
+      waiting = undefined;
+      w.reject(failure);
+    }
+  };
+  socket.on('data', (chunk: Buffer) => {
+    buffer += chunk.toString('utf8');
+    pump();
+  });
+  const fail = (e: Error): void => {
+    failure ??= e;
+    pump();
+  };
+  socket.on('error', (e) => fail(new ControlError(`MailCraft's control port: ${e.message}`)));
+  socket.on('close', () => fail(new ControlError('MailCraft closed the connection')));
+
+  return () =>
+    new Promise<string>((resolve, reject) => {
+      waiting = { resolve, reject };
+      pump();
+    });
+}
+
+function parseReply(line: string): Reply {
+  try {
+    return JSON.parse(line) as Reply;
+  } catch {
+    throw new ControlError('MailCraft sent an answer that could not be read');
+  }
+}
+
+/**
+ * Sends one request to a running MailCraft and gives back its result.
+ * The program on the port must first prove it holds the key; the key is sent only after that.
+ */
+export async function callControl(call: ControlCall): Promise<unknown> {
+  const socket = createConnection({ host: '127.0.0.1', port: call.port });
+  const timeoutMs = call.timeoutMs ?? 5000;
+  const timer = setTimeout(() => socket.destroy(new Error(`no answer within ${timeoutMs} ms`)), timeoutMs);
+  const readLine = lineReader(socket);
+  try {
+    const nonce = randomBytes(32).toString('hex');
+    socket.write(`${JSON.stringify({ id: 0, method: 'auth.challenge', params: { nonce } })}\n`);
+    const challenge = parseReply(await readLine());
+    const proof = (challenge.result as { proof?: unknown } | undefined)?.proof;
+    const expected = createHmac('sha256', call.key).update(`mailcraft-control-v1 ${nonce}`).digest();
+    const given = typeof proof === 'string' && /^[0-9a-f]+$/i.test(proof) ? Buffer.from(proof, 'hex') : Buffer.alloc(0);
+    if (challenge.ok !== true || given.length !== expected.length || !timingSafeEqual(given, expected)) {
+      throw new ControlError('The program on MailCraft’s control port could not prove it is MailCraft');
+    }
+
+    socket.write(`${JSON.stringify({ id: 1, key: call.key, method: call.method, params: call.params ?? {} })}\n`);
+    const reply = parseReply(await readLine());
+    if (reply.ok !== true) throw new ControlError(typeof reply.error === 'string' ? reply.error : 'MailCraft refused the request');
+    return reply.result;
+  } finally {
+    clearTimeout(timer);
+    socket.destroy();
+  }
+}
+
+export type OpenResult =
+  | { state: 'focused' }
+  | { state: 'started'; executable: string }
+  | { state: 'not-found'; looked: string[] };
+
+export interface OpenDeps {
+  port: number;
+  /** The control key of a running MailCraft, or null when there is no key file. */
+  readKey: () => Promise<string | null>;
+  candidates: readonly string[];
+  exists: (path: string) => Promise<boolean>;
+  launch: (executable: string, args: string[]) => void;
+}
+
+/** Brings MailCraft's window forward, starting the program first when it is not running. */
+export async function openMailcraft(deps: OpenDeps): Promise<OpenResult> {
+  const key = await deps.readKey();
+  if (key) {
+    try {
+      await callControl({ port: deps.port, key, method: 'ui.focus', timeoutMs: 2000 });
+      return { state: 'focused' };
+    } catch {
+      // Not running on this port (a key file can be left behind after a crash): start it below.
+    }
+  }
+  for (const candidate of deps.candidates) {
+    if (await deps.exists(candidate)) {
+      deps.launch(candidate, ['--control', String(deps.port)]);
+      return { state: 'started', executable: candidate };
+    }
+  }
+  return { state: 'not-found', looked: [...deps.candidates] };
+}

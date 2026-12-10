@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'" />
+    <title>Slingin Hub</title>
+    <link rel="stylesheet" href="base.css" />
+    <link rel="stylesheet" href="chrome.css" />
+  </head>
+  <body>
+    <header class="strip">
+      <div class="brand" aria-hidden="true">SLINGIN’<span>HUB</span></div>
+      <div class="tabs" id="tabs" role="tablist" aria-label="Programs"></div>
+      <div class="nav" role="toolbar" aria-label="Page">
+        <button id="back" title="Back" aria-label="Back">
+          <svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" /></svg>
+        </button>
+        <button id="forward" title="Forward" aria-label="Forward">
+          <svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" /></svg>
+        </button>
+        <button id="reload" title="Reload" aria-label="Reload">
+          <svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 3v3h-3" /></svg>
+        </button>
+        <button id="home" title="Back to this tab's first page" aria-label="Tab home">
+          <svg viewBox="0 0 16 16"><path d="M2.5 8 8 3l5.5 5M4 7v6h8V7" /></svg>
+        </button>
+        <button id="external" title="Open this page in your normal browser" aria-label="Open in browser">
+          <svg viewBox="0 0 16 16"><path d="M9 3h4v4M13 3 7.5 8.5M11 9.5V13H3V5h3.5" /></svg>
+        </button>
+      </div>
+    </header>
+    <script src="chrome.js"></script>
+  </body>
+</html>
