@@ -36,6 +36,16 @@ export function backFrom(history: readonly string[], showing: number): number {
   return at < 0 ? -1 : at;
 }
 
+/**
+ * Where to try a failed address again without adding to the history: its own place, just beneath
+ * the error page on show. -1 when it is not there, and the address has to be loaded afresh.
+ */
+export function retryPlace(history: readonly string[], showing: number, failedUrl: string): number {
+  const here = history[showing];
+  if (here === undefined || !isErrorPage(here) || showing < 1) return -1;
+  return history[showing - 1] === failedUrl ? showing - 1 : -1;
+}
+
 /** The "could not be loaded" pages left in a tab's history, other than the one on show: their places, last first. */
 export function stalePages(history: readonly string[], showing: number): number[] {
   const places: number[] = [];

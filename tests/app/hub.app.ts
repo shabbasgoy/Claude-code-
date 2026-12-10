@@ -803,6 +803,20 @@ describe('windows a page opens', () => {
     expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 1 });
   });
 
+  test('a page may still open an empty window and write a preview into it itself', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      const made = window.open('about:blank');
+      made?.document.write('<title>Print preview</title><h1 id="made">Invoice preview</h1>');
+      made?.document.close();
+    });
+    const popup = await hub.page((url) => url === 'about:blank');
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 1 });
+    expect(await popup.locator('#made').textContent()).toBe('Invoice preview');
+  });
+
   test('a document made by a frame from another site does not', async () => {
     await start();
     const xero = await hub.openTab('xero');

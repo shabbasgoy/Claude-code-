@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { backFrom, callsForErrorPage, errorPageUrl, isErrorPage, stalePages } from '../src/main/error-page';
+import { backFrom, callsForErrorPage, errorPageUrl, isErrorPage, retryPlace, stalePages } from '../src/main/error-page';
 
 function decode(url: string): string {
   return decodeURIComponent(url.replace(/^data:text\/html;charset=utf-8,/, ''));
@@ -81,6 +81,24 @@ describe('backFrom', () => {
   test('nowhere for a history it cannot make sense of', () => {
     expect(backFrom([], 0)).toBe(-1);
     expect(backFrom([A], 5)).toBe(-1);
+  });
+});
+
+describe('retryPlace', () => {
+  const A = 'https://go.xero.com/a';
+  const GONE = 'https://go.xero.com/gone';
+  const OOPS = failed(GONE);
+  test('the failed address just beneath its error page', () => {
+    expect(retryPlace([A, GONE, OOPS], 2, GONE)).toBe(1);
+  });
+  test('nowhere when the page beneath is some other address', () => {
+    expect(retryPlace([A, OOPS], 1, GONE)).toBe(-1);
+  });
+  test('nowhere when the error page is the only page there is', () => {
+    expect(retryPlace([OOPS], 0, GONE)).toBe(-1);
+  });
+  test('nowhere when the page on show is not an error page', () => {
+    expect(retryPlace([GONE, A], 1, GONE)).toBe(-1);
   });
 });
 

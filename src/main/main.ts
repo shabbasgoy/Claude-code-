@@ -26,7 +26,7 @@ import {
   type TestNotificationResult,
   type TestOrderResult,
 } from '../shared';
-import { backFrom, callsForErrorPage, errorPageUrl, isErrorPage, stalePages } from './error-page';
+import { backFrom, callsForErrorPage, errorPageUrl, isErrorPage, retryPlace, stalePages } from './error-page';
 import {
   DEFAULT_CONTROL_PORT,
   NotRunningError,
@@ -453,9 +453,10 @@ function navigate(action: NavAction): void {
     if (place >= 0) history.goToIndex(place);
   } else if (action === 'forward') history.goForward();
   else if (action === 'reload') {
-    if (address === showing) contents.reload();
     // The failed address sits just beneath its error page: trying it again there adds nothing to the history.
-    else if (history.getEntryAtIndex(history.getActiveIndex() - 1)?.url === address) history.goToIndex(history.getActiveIndex() - 1);
+    const place = retryPlace(history.getAllEntries().map((entry) => entry.url), history.getActiveIndex(), address);
+    if (address === showing) contents.reload();
+    else if (place >= 0) history.goToIndex(place);
     else void contents.loadURL(address);
   } else if (action === 'home') void contents.loadURL(tab.url);
   else if (decideNavigation(tab, address) === 'stay') openOutside(address, 'owner');
