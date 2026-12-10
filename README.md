@@ -12,8 +12,9 @@ Xero, Stripe and Claude as tabs, with MailCraft one click away.
 - Back, forward, reload, "tab home" and "open in my normal browser" buttons.
 - A link to somewhere outside a tab's own site opens in your normal browser,
   so a signed-in tab only ever shows its own site.
-- If a page has unsaved changes when you reload, leave or close it, the hub
-  asks "Leave this page?" first, as a browser would.
+- If a page has unsaved changes when you reload, leave or close it, or when
+  you quit the hub, the hub asks first ("Leave Xero?"), as a browser would.
+  Choosing **Stay** keeps the hub open with that page as it was.
 - The Mail tab starts MailCraft, or brings it to the front if it is running.
 - The Dashboard lists what is waiting for you: website quote requests and
   orders, Stripe payment notices, and Xero's "could not deliver" notices.

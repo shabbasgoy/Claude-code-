@@ -2,8 +2,11 @@ import { describe, expect, test } from 'vitest';
 import {
   LEAVE,
   MAX_POPUPS,
+  PageBallot,
   QuitIntent,
   closeAction,
+  closingOrder,
+  closingStep,
   leaveQuestion,
   mayOpenPopup,
   openGate,
@@ -133,5 +136,109 @@ describe('leaveQuestion', () => {
     expect(question.buttons[LEAVE]).toBe('Leave');
     expect(question.buttons[question.defaultId]).toBe('Stay');
     expect(question.buttons[question.cancelId]).toBe('Stay');
+  });
+
+  test('names the tab it is asking about, so the owner knows which page has the changes', () => {
+    expect(leaveQuestion('Xero').message).toBe('Leave Xero?');
+    expect(leaveQuestion().message).toBe('Leave this page?');
+  });
+});
+
+describe('closingStep', () => {
+  test('on a Mac the close button only hides the hub, whatever is open', () => {
+    expect(closingStep({ action: 'hide', open: 4 })).toBe('hide');
+  });
+  test('a real close, or a quit, first asks every open page', () => {
+    expect(closingStep({ action: 'close', open: 4 })).toBe('ask');
+    expect(closingStep({ action: 'close', open: 1 })).toBe('ask');
+  });
+  test('goes ahead once no page is left open', () => {
+    expect(closingStep({ action: 'close', open: 0 })).toBe('close');
+  });
+});
+
+describe('PageBallot', () => {
+  const setUp = (pages: string[]) => {
+    const asked: string[] = [];
+    let finished = 0;
+    const ballot = new PageBallot<string>(pages, (page) => asked.push(page), () => (finished += 1));
+    return { ballot, asked, finished: () => finished };
+  };
+
+  test('asks one page at a time, so a page is only closed after the ones before it agreed', () => {
+    const { ballot, asked } = setUp(['xero', 'stripe', 'admin']);
+    ballot.start();
+    expect(asked).toEqual(['xero']);
+    ballot.gone('xero');
+    expect(asked).toEqual(['xero', 'stripe']);
+  });
+
+  test('finishes only when every page has gone', () => {
+    const { ballot, finished } = setUp(['xero', 'stripe']);
+    ballot.start();
+    ballot.gone('xero');
+    expect(finished()).toBe(0);
+    ballot.gone('stripe');
+    expect(finished()).toBe(1);
+  });
+
+  test('finishes straight away when nothing is open', () => {
+    const { ballot, finished } = setUp([]);
+    ballot.start();
+    expect(finished()).toBe(1);
+  });
+
+  test('never finishes once the owner has chosen to stay on a page', () => {
+    const { ballot, asked, finished } = setUp(['xero', 'stripe', 'admin']);
+    ballot.start();
+    ballot.gone('xero');
+    ballot.callOff(); // the owner chose "Stay" on stripe
+    ballot.gone('stripe'); // even if that page goes away later by itself
+    ballot.gone('admin');
+    expect(finished()).toBe(0);
+    expect(asked).toEqual(['xero', 'stripe']); // admin was never asked, so it was never closed
+  });
+
+  test('takes no notice of a page other than the one it is waiting for', () => {
+    const { ballot, asked, finished } = setUp(['xero', 'stripe']);
+    ballot.start();
+    ballot.gone('stripe'); // not the one being asked
+    expect(asked).toEqual(['xero']);
+    ballot.gone('xero');
+    expect(asked).toEqual(['xero', 'stripe']);
+    expect(finished()).toBe(0);
+  });
+
+  test('finishes once only', () => {
+    const { ballot, finished } = setUp(['xero']);
+    ballot.start();
+    ballot.gone('xero');
+    ballot.gone('xero');
+    expect(finished()).toBe(1);
+  });
+
+  test('says whether it is still waiting', () => {
+    const { ballot } = setUp(['xero']);
+    ballot.start();
+    expect(ballot.active).toBe(true);
+    ballot.gone('xero');
+    expect(ballot.active).toBe(false);
+    const called = setUp(['xero']);
+    called.ballot.start();
+    called.ballot.callOff();
+    expect(called.ballot.active).toBe(false);
+  });
+});
+
+describe('closingOrder', () => {
+  test('asks the tab on show first, so choosing to stay there closes nothing else', () => {
+    expect(closingOrder(['dashboard', 'xero', 'stripe', 'admin'], 'stripe')).toEqual(['stripe', 'dashboard', 'xero', 'admin']);
+  });
+  test('keeps the order when the tab on show is already first, or is not open', () => {
+    expect(closingOrder(['dashboard', 'xero'], 'dashboard')).toEqual(['dashboard', 'xero']);
+    expect(closingOrder(['dashboard', 'xero'], 'mail')).toEqual(['dashboard', 'xero']);
+  });
+  test('has nothing to order when nothing is open', () => {
+    expect(closingOrder([], 'dashboard')).toEqual([]);
   });
 });

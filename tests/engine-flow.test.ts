@@ -198,6 +198,20 @@ describe('OrderFlow and the payment it is given', () => {
   });
 });
 
+describe('OrderFlow and a payment whose amount is not sound', () => {
+  test.each([6600.5, Number.NaN, Number.POSITIVE_INFINITY, -6600])('refuses a payment of %s as a mismatch, and holds the purchase order back', async (amount) => {
+    const books = new PracticeBooks();
+    const mail = new PracticeMail();
+    const payments = { find: async () => ({ id: 'pi_test_0001', reference: 'TEST-INV-0001', amount, status: 'succeeded' as const }) };
+    const flow = new OrderFlow(order, { books, payments, mail });
+    await flow.sendInvoice();
+    const refusal = await flow.confirmPayment().catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(StepRefused);
+    expect((refusal as Error).message).toContain('does not match the invoice total of $66.00');
+    await expect(flow.sendPurchaseOrder()).rejects.toBeInstanceOf(StepRefused);
+  });
+});
+
 describe('OrderFlow and the order it was given', () => {
   test('builds the purchase order from the order as it was invoiced, whatever happens to the caller’s copy', async () => {
     const mine = structuredClone(order);

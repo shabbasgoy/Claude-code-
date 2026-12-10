@@ -96,9 +96,9 @@ export class OrderFlow {
       throw new StepRefused(`The payment for ${this.invoice.number} has not gone through (${payment.status}).`);
     }
     if (payment.amount !== this.invoice.total) {
-      throw new StepRefused(
-        `The payment of ${formatAud(payment.amount)} does not match the invoice total of ${formatAud(this.invoice.total)}.`,
-      );
+      // A figure that is not whole cents cannot be written as money; it is still a mismatch, not a fault.
+      const paid = Number.isSafeInteger(payment.amount) ? formatAud(payment.amount) : 'an amount that cannot be read as money';
+      throw new StepRefused(`The payment of ${paid} does not match the invoice total of ${formatAud(this.invoice.total)}.`);
     }
     this.payment = payment;
     return payment;

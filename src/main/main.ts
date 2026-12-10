@@ -47,7 +47,10 @@ import { runTestOrder } from '../engine/test-order';
 import {
   LEAVE,
   QuitIntent,
+  PageBallot,
   closeAction,
+  closingOrder,
+  closingStep,
   leaveQuestion,
   mayOpenPopup,
   openGate,
@@ -78,6 +81,12 @@ let activeId = TABS[0]!.id;
 const quit = new QuitIntent();
 /** How many pop-up windows the tabs have open between them. */
 let openPopups = 0;
+/** A close or quit that is waiting for the open pages to agree, and what happens once they all have. */
+let closing: { ballot: PageBallot<WebContents>; then: () => void } | undefined;
+/** Pages that have been asked to close and have not answered yet, with the timer that closes them anyway. */
+const unanswered = new Map<WebContents, NodeJS.Timeout>();
+/** A page that says nothing for this long after being asked to close is closed anyway, so it cannot keep the hub open. */
+const PAGE_ANSWER_MS = 5000;
 /** The address a tab was trying to reach when it last failed to load, by tab id. */
 const failedAddress = new Map<string, string>();
 /** A page may hand at most this many addresses to the normal browser in ten seconds. */
@@ -98,11 +107,96 @@ function openOutside(url: string, askedBy: 'page' | 'owner' = 'page'): void {
   }
 }
 
+/** The tab a page belongs to, if it is one of the hub's tabs. */
+function tabOf(contents: WebContents): Tab | undefined {
+  for (const [id, view] of pages) if (view.webContents === contents) return tabById(id);
+  return undefined;
+}
+
+/**
+ * The pop-up window a page fills, if it is one. `BrowserWindow.fromWebContents` cannot be used for this:
+ * for a tab it answers with the hub's own window, which is not the tab's to close.
+ */
+function popupOf(contents: WebContents): BrowserWindow | undefined {
+  return BrowserWindow.getAllWindows().find((popup) => !popup.isDestroyed() && popup.webContents === contents);
+}
+
 /** Asks whether a page that says it has unsaved changes may be left. */
 function mayLeave(contents: WebContents): boolean {
-  const parent = BrowserWindow.fromWebContents(contents) ?? (window?.isVisible() ? window : undefined);
-  const choice = parent ? dialog.showMessageBoxSync(parent, leaveQuestion()) : dialog.showMessageBoxSync(leaveQuestion());
+  const question = leaveQuestion(tabOf(contents)?.label);
+  // A question attached to a window that is out of sight would never be seen, so it then stands on its own.
+  const parent = popupOf(contents) ?? (window?.isVisible() ? window : undefined);
+  const choice = parent ? dialog.showMessageBoxSync(parent, question) : dialog.showMessageBoxSync(question);
   return choice === LEAVE;
+}
+
+/**
+ * Every page that a close would take with it, in the order they are asked: for a quit the pop-up
+ * windows first, then the tab on show, then the other tabs.
+ */
+function openPages(withPopups: boolean): WebContents[] {
+  const popups = withPopups ? BrowserWindow.getAllWindows().map((popup) => popup.webContents) : [];
+  const tabs = closingOrder([...pages.keys()], activeId).flatMap((id) => pages.get(id)?.webContents ?? []);
+  return [...popups, ...tabs].filter((contents) => !contents.isDestroyed());
+}
+
+/** The page has answered (or gone), so it is no longer closed on a timer. */
+function heardFrom(contents: WebContents): void {
+  clearTimeout(unanswered.get(contents));
+  unanswered.delete(contents);
+}
+
+/** Asks one page to close. A page with unsaved changes answers through 'will-prevent-unload', where the owner decides. */
+function askToClose(contents: WebContents): void {
+  if (contents.isDestroyed()) {
+    closing?.ballot.gone(contents);
+    return;
+  }
+  const popup = popupOf(contents);
+  unanswered.set(
+    contents,
+    setTimeout(() => {
+      unanswered.delete(contents);
+      if (popup && !popup.isDestroyed()) popup.destroy();
+      else if (!contents.isDestroyed()) contents.close();
+    }, PAGE_ANSWER_MS),
+  );
+  contents.once('destroyed', () => {
+    heardFrom(contents);
+    closing?.ballot.gone(contents);
+  });
+  if (popup) popup.close();
+  else contents.close({ waitForBeforeUnload: true });
+}
+
+/**
+ * Closes the open pages one at a time, asking any that has unsaved changes,
+ * and then carries on with the close or quit. Asked for again while it is
+ * under way, only what happens at the end changes.
+ */
+function closePagesThen(withPopups: boolean, then: () => void): void {
+  if (closing) {
+    closing.then = then;
+    return;
+  }
+  const ballot = new PageBallot<WebContents>(openPages(withPopups), askToClose, () => {
+    const finish = closing?.then ?? then;
+    closing = undefined;
+    finish();
+  });
+  closing = { ballot, then };
+  ballot.start();
+}
+
+/** The owner chose to stay on a page: a close or quit that was waiting on it is called off. */
+function callOffClosing(): void {
+  if (!closing) return;
+  closing.ballot.callOff();
+  closing = undefined;
+  for (const contents of [...unanswered.keys()]) heardFrom(contents);
+  quit.resumed();
+  // Tabs that had already closed open again when they are next selected; the one on show is needed now.
+  if (window && !pages.has(activeId)) selectTab(activeId);
 }
 
 /** Keeps a signed-in tab, and any window it opens, on its own service. */
@@ -121,7 +215,9 @@ function guard(contents: WebContents, service: ServiceHosts): void {
   // A page with unsaved changes may refuse to be closed, reloaded or left. Electron would then
   // block the close without a word; ask instead, as a browser does.
   contents.on('will-prevent-unload', (event) => {
+    heardFrom(contents); // it has answered; from here the owner decides, however long that takes
     if (mayLeave(contents)) event.preventDefault();
+    else callOffClosing();
   });
   contents.setWindowOpenHandler(({ url }) => {
     const decision = decidePopup(service, url);
@@ -190,6 +286,13 @@ function pageFor(tab: Tab): WebContentsView {
     view = tab.kind === 'site' ? createSitePage(tab) : createLocalPage(tab.page);
     pages.set(tab.id, view);
     window?.contentView.addChildView(view);
+    const made = view;
+    // A page that has closed is forgotten, so selecting its tab again makes a fresh one.
+    made.webContents.once('destroyed', () => {
+      if (pages.get(tab.id) !== made) return;
+      pages.delete(tab.id);
+      if (window && !window.isDestroyed()) window.contentView.removeChildView(made);
+    });
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading'] as const) {
       view.webContents.on(event as 'did-stop-loading', () => {
         if (tab.id === activeId) sendState();
@@ -525,15 +628,22 @@ function createWindow(): void {
 
   window.on('resize', arrange);
   window.on('close', (event) => {
-    if (!window || closeAction(process.platform, quit.active) === 'close') return;
-    // On a Mac the hub keeps running with its window out of sight; hiding it keeps every tab as it was.
+    if (!window) return;
+    const step = closingStep({ action: closeAction(process.platform, quit.active), open: openPages(false).length });
+    if (step === 'close') return;
     event.preventDefault();
-    const closing = window;
-    if (closing.isFullScreen()) {
-      closing.once('leave-full-screen', () => closing.hide());
-      closing.setFullScreen(false);
+    if (step === 'ask') {
+      // A real close takes the tabs with it. Each is asked first, so one with unsaved changes can keep the hub open.
+      closePagesThen(false, () => window?.close());
+      return;
+    }
+    // On a Mac the hub keeps running with its window out of sight; hiding it keeps every tab as it was.
+    const hiding = window;
+    if (hiding.isFullScreen()) {
+      hiding.once('leave-full-screen', () => hiding.hide());
+      hiding.setFullScreen(false);
     } else {
-      closing.hide();
+      hiding.hide();
     }
   });
   window.on('closed', () => {
@@ -555,7 +665,16 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.setName(APP_NAME);
   app.on('second-instance', () => revealHub(activeId));
-  app.on('before-quit', () => quit.begin());
+  app.on('before-quit', (event) => {
+    // Quitting closes every tab and pop-up. They are asked first, before any window is touched,
+    // so that choosing to stay on a page with unsaved changes leaves the hub exactly as it was.
+    if (closingStep({ action: 'close', open: openPages(true).length }) === 'ask') {
+      event.preventDefault();
+      closePagesThen(true, () => app.quit());
+      return;
+    }
+    quit.begin();
+  });
 
   ipcMain.handle(CHANNELS.getState, (event) => (fromOwnPage(event.sender) ? currentState() : undefined));
   ipcMain.on(CHANNELS.select, (event, id: unknown) => {

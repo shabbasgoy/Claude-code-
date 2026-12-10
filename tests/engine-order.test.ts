@@ -38,6 +38,9 @@ describe('checkOrder', () => {
     ['a supplier cost that is not whole cents', (o) => (o.lines[0]!.costExGst = 18.5), 'cost'],
     ['a negative delivery charge', (o) => (o.shippingIncGst = -1), 'delivery'],
     ['nothing on it', (o) => (o.lines = []), 'no items'],
+    ['a line too large to add up exactly', (o) => ((o.lines[0]!.priceIncGst = Number.MAX_SAFE_INTEGER), (o.lines[0]!.quantity = 3)), 'too large'],
+    ['a total too large to add up exactly', (o) => (o.lines = [o.lines[0]!, { ...o.lines[0]!, quantity: 1, priceIncGst: Number.MAX_SAFE_INTEGER - 10 }]), 'too large'],
+    ['a supplier total too large to add up exactly', (o) => ((o.lines[0]!.costExGst = Number.MAX_SAFE_INTEGER), (o.lines[0]!.quantity = 2)), 'too large'],
   ])('refuses an order with %s', (_what, change, word) => {
     expect(() => checkOrder(broken(change))).toThrow(word);
   });

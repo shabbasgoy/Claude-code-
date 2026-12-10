@@ -232,6 +232,38 @@ describe('MailWatcher when an item is opened while the mailbox is being read', (
   });
 });
 
+describe('MailWatcher when items keep being opened while the mailbox is being read', () => {
+  test('keeps its own mail count rather than show a reading that is already out of date', async () => {
+    const answers: Array<(reading: MailboxReading) => void> = [];
+    const watcher = new MailWatcher({
+      read: () => new Promise<MailboxReading>((resolve) => answers.push(resolve)),
+      alert: () => undefined,
+      changed: () => undefined,
+    });
+    const settle = async (reading: MailboxReading): Promise<void> => {
+      answers.shift()?.(reading);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    const first = watcher.check();
+    await settle({ items: [quote(1), quote(2), quote(3)], unreadMail: 5 });
+    await first;
+
+    // Every reading of this look is overtaken by another email being opened.
+    const second = watcher.check();
+    expect(watcher.open('mail:1')).not.toBeNull();
+    await settle({ items: [quote(1), quote(2), quote(3)], unreadMail: 5 });
+    expect(watcher.open('mail:2')).not.toBeNull();
+    await settle({ items: [quote(2), quote(3)], unreadMail: 4 });
+    expect(watcher.open('mail:3')).not.toBeNull();
+    await settle({ items: [quote(3)], unreadMail: 3 });
+    await second;
+
+    expect(watcher.snapshot.unreadMail).toBe(2);
+    expect(watcher.snapshot.items).toEqual([]);
+  });
+});
+
 describe('needsMailcraftStarted', () => {
   test('is true only when MailCraft is not there to ask', () => {
     expect(needsMailcraftStarted({ state: 'off', reason: 'not-running' })).toBe(true);

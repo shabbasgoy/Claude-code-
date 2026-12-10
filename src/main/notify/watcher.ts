@@ -23,7 +23,7 @@ export interface WatchSnapshot {
   unreadMail: number;
 }
 
-/** A look gives up re-reading after this many tries; the next timed look catches up. */
+/** A look gives up re-reading after this many tries and keeps its own mail count; the next timed look catches up. */
 const MAX_READS_PER_LOOK = 3;
 
 export interface WatcherDeps {
@@ -88,10 +88,10 @@ export class MailWatcher {
 
   private async look(): Promise<void> {
     let reading: MailboxReading;
+    let opensBefore: number;
     try {
       // An email opened while the mailbox was being read makes that reading out of date
       // (it would put the count back up), so the mailbox is read again.
-      let opensBefore: number;
       let reads = 0;
       do {
         opensBefore = this.opens;
@@ -107,7 +107,9 @@ export class MailWatcher {
       return;
     }
     const change = this.tracker.update(reading.items);
-    this.unreadMail = reading.unreadMail;
+    // If even the last reading was overtaken by an email being opened, its count is already wrong.
+    // The watcher's own count, taken down as each email was opened, stands until the next look.
+    if (opensBefore === this.opens) this.unreadMail = reading.unreadMail;
     this.status = { state: 'watching' };
     this.tell();
     for (const alert of alertsFor(change)) this.deps.alert(alert);

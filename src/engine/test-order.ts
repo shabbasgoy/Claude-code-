@@ -1,8 +1,8 @@
 import type { PracticeDocument, PracticeEmail, PracticeStep, TestOrderResult } from '../shared';
 import { PracticeBooks, PracticeMail, PracticePayments } from './connectors';
-import { foreignFigures, type Numbered, type OrderDocument } from './documents';
+import { foreignFigures, type CustomerDocument, type DocumentLine, type Email, type Numbered, type OrderDocument, type PurchaseOrder } from './documents';
 import { OrderFlow, StepRefused } from './flow';
-import { formatAud } from './money';
+import { formatAud, gstInside, gstOnTop } from './money';
 import type { Order } from './order';
 
 /** A made-up order. Every name, address, product and price here is invented. */
@@ -66,8 +66,9 @@ export async function runTestOrder(order: Order = PRACTICE_ORDER): Promise<TestO
     await check('Order waits while the invoice is unpaid', 'The payment was looked for before the customer had paid, and the order stayed where it was.', () => flow.confirmPayment());
     await check('Purchase order held back until the payment is confirmed', 'A purchase order was asked for while the invoice was unpaid, and was refused.', () => flow.sendPurchaseOrder());
 
-    payments.receive(invoice.number, invoice.total - 1000);
-    await check('A payment for the wrong amount is not accepted', 'A payment that was $10.00 short arrived, and was not counted as paying the invoice.', () => flow.confirmPayment());
+    const wrong = wrongPaymentFor(invoice.total);
+    payments.receive(invoice.number, wrong.amount);
+    await check('A payment for the wrong amount is not accepted', `A payment that was ${wrong.described} arrived, and was not counted as paying the invoice.`, () => flow.confirmPayment());
 
     payments.receive(invoice.number, invoice.total);
     const payment = await flow.confirmPayment();
@@ -111,18 +112,16 @@ export async function runTestOrder(order: Order = PRACTICE_ORDER): Promise<TestO
       check: true,
     });
 
-    // Each document must be priced from its own list, and each email may quote only its own document.
-    const pricedFromWebsite = order.lines.every((line, index) => invoice.lines[index]?.unit === line.priceIncGst && quote.lines[index]?.unit === line.priceIncGst);
-    const pricedFromSupplier = order.lines.every((line, index) => purchaseOrder.lines[index]?.unit === line.costExGst);
-    const strays = [...foreignFigures(toCustomer.body, invoice), ...foreignFigures(toSupplier.body, purchaseOrder)];
-    const separate = pricedFromWebsite && pricedFromSupplier && strays.length === 0;
+    // Each document must be the order's own figures for its side, and each email may quote only its own document.
+    const problems = pricesKeptApart(order, quote, invoice, purchaseOrder, toCustomer, toSupplier);
     steps.push({
       title: 'Each side only sees its own prices',
-      detail: separate
-        ? 'The quote and invoice are priced from the website’s prices and the purchase order from the supplier’s. Every dollar figure in the customer’s email comes from the invoice, and every one in the supplier’s email from the purchase order.'
-        : `A price meant for one side appeared in a document for the other${strays.length ? ` (${strays.join(', ')})` : ''}. Do not rely on the hub until it is fixed.`,
+      detail:
+        problems.length === 0
+          ? 'The quote and invoice are priced from the website’s prices and the purchase order from the supplier’s. Every dollar figure in the customer’s email comes from the invoice, and every one in the supplier’s email from the purchase order.'
+          : `${problems.join(' ')} Do not rely on the hub until it is fixed.`,
       where: 'Hub',
-      ok: separate,
+      ok: problems.length === 0,
       check: true,
     });
   } catch (error) {
@@ -138,6 +137,74 @@ export async function runTestOrder(order: Order = PRACTICE_ORDER): Promise<TestO
     itemCount: order.lines.length,
     paid,
   };
+}
+
+/**
+ * A payment that must not be taken as paying an invoice of the given total:
+ * ten dollars short, or about half on an invoice smaller than that, and never
+ * less than nothing.
+ */
+export function wrongPaymentFor(total: number): { amount: number; described: string } {
+  if (total <= 0) return { amount: total + 1000, described: `${formatAud(1000)} too much` };
+  const short = total > 1000 ? 1000 : Math.ceil(total / 2);
+  return { amount: total - short, described: `${formatAud(short)} short` };
+}
+
+/**
+ * What is wrong, if anything, with how the two price lists were kept apart.
+ * Each document is compared with the order itself, worked out here a second
+ * time, so a document that picked up the other side's figures is caught even
+ * when its own email repeats them faithfully. Nothing found means the rule held.
+ */
+export function pricesKeptApart(
+  order: Order,
+  quote: CustomerDocument,
+  invoice: CustomerDocument,
+  purchaseOrder: PurchaseOrder,
+  toCustomer: Email,
+  toSupplier: Email,
+): string[] {
+  const problems: string[] = [];
+
+  const websiteLines = order.lines.map((line) => figures(line.quantity, line.priceIncGst));
+  if (order.shippingIncGst > 0) websiteLines.push(figures(1, order.shippingIncGst));
+  const websiteTotal = websiteLines.reduce((total, line) => total + line.amount, 0);
+  for (const document of [quote, invoice]) {
+    if (!sameFigures(document.lines, websiteLines)) problems.push(`The ${document.type} is not priced line for line from the website’s prices.`);
+    if (document.total !== websiteTotal || document.gst !== gstInside(websiteTotal)) {
+      problems.push(`The ${document.type}’s total is not the website’s prices added up.`);
+    }
+  }
+
+  const supplierLines = order.lines.map((line) => figures(line.quantity, line.costExGst));
+  const supplierSubtotal = supplierLines.reduce((total, line) => total + line.amount, 0);
+  const supplierGst = gstOnTop(supplierSubtotal);
+  if (!sameFigures(purchaseOrder.lines, supplierLines)) problems.push('The purchase order is not priced line for line from the supplier’s prices.');
+  if (purchaseOrder.subtotalExGst !== supplierSubtotal || purchaseOrder.gst !== supplierGst || purchaseOrder.total !== supplierSubtotal + supplierGst) {
+    problems.push('The purchase order’s total is not the supplier’s prices plus GST.');
+  }
+
+  const inCustomerEmail = foreignFigures(toCustomer.body, invoice);
+  if (inCustomerEmail.length > 0) problems.push(`The customer’s email quotes ${inCustomerEmail.join(', ')}, which is not on the invoice.`);
+  const inSupplierEmail = foreignFigures(toSupplier.body, purchaseOrder);
+  if (inSupplierEmail.length > 0) problems.push(`The supplier’s email quotes ${inSupplierEmail.join(', ')}, which is not on the purchase order.`);
+  return problems;
+}
+
+type Figures = Pick<DocumentLine, 'quantity' | 'unit' | 'amount'>;
+
+function figures(quantity: number, unit: number): Figures {
+  return { quantity, unit, amount: unit * quantity };
+}
+
+function sameFigures(lines: readonly DocumentLine[], expected: readonly Figures[]): boolean {
+  return (
+    lines.length === expected.length &&
+    lines.every((line, index) => {
+      const want = expected[index];
+      return want !== undefined && line.quantity === want.quantity && line.unit === want.unit && line.amount === want.amount;
+    })
+  );
 }
 
 /** The reason a step was refused, or null when it was (wrongly) allowed. Any other failure is passed on. */

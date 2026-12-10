@@ -356,8 +356,9 @@ documents, the emails and the rules, behind three small interfaces.
   supplier's prices before GST, adds GST on top, and is addressed to the
   supplier for delivery to the customer. Money is whole cents throughout.
 - **Rules, each with a test.** An order is checked when it is taken on (whole
-  quantities of one or more, prices in whole cents) and copied, so what is
-  invoiced and what is ordered are the same order. An order does one step at
+  quantities of one or more, prices in whole cents, totals small enough to
+  add up exactly) and copied, so what is invoiced and what is ordered are the
+  same order. An order does one step at
   a time: a second request while one is under way is refused, so a double
   click cannot make two documents. A document is made once. Payment is only
   looked for after the invoice has gone out. A payment counts only when it
@@ -365,9 +366,13 @@ documents, the emails and the rules, behind three small interfaces.
   total. No purchase order is made or sent before that. If the books fail, no
   email goes out; if only the email fails, the document is kept and the email
   alone is sent again. An email quotes only figures from its own document.
+  A payment whose amount is not whole cents is refused as a mismatch.
 - **The test order** runs a made-up order through those steps with practice
   connections that only remember what they were asked to do, tries to break
   each rule on the way, and shows the documents and emails on the Dashboard.
+  Its last check works each document out again from the order (lines, sums
+  and GST) rather than trusting the document, so a purchase order that had
+  picked up a customer price would fail it.
   It then raises three practice items so the badges and notifications can be
   seen working. Practice documents are numbered `TEST-…`.
 
@@ -528,9 +533,19 @@ Done so far (2026-12-10):
   obviously made-up details. Its email reached the business mailbox within
   seconds, from the orders address, with the subject format in section 3, and
   the hub's classifier recognised it.
+- Quitting and closing were run on Linux with a tab that had unsaved changes.
+  The hub asked about that tab by name; "Stay" left the hub and every tab as
+  they were, and "Leave" let the quit go through. Tabs are asked one at a
+  time, the one on show first, and a page that gives no answer for five
+  seconds is closed anyway so it cannot keep the hub open.
+- The engine was also run once on a real catalogue item at its real website
+  price and supplier cost, outside the repository, still with the practice
+  connections. Every step passed, and it showed a wording fault on invoices
+  under ten dollars, since fixed.
 - Not done: anything on macOS (the packaged app, signing, notifications, the
-  Dock badge), and anything against Xero or Stripe themselves, which needs
-  connections only the owner can grant.
+  Dock badge, hide-on-close, quitting from the Dock), and anything against
+  Xero or Stripe themselves, which needs connections only the owner can
+  grant.
 
 ## 9. Kept ready for later
 
@@ -562,7 +577,10 @@ For the owner (none of these block planning the engine):
    costs to the quote email as the order email already has. Without one, the
    cost list fills only from paid orders and typing. The file's layout is
    needed before the importer can be planned; the rest of the engine is not
-   blocked.
+   blocked. Found since: the website admin exports its catalogue as a
+   spreadsheet with, for each product, the supplier's code, the price
+   including GST and the cost before GST. The owner still has to confirm that
+   this export is the list to import, and how often it changes.
 4. The supplier email addresses purchase orders go to and who is copied.
 5. Whether some orders are collected from the supplier instead of delivered,
    and how that should appear on the purchase order.
