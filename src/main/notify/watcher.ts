@@ -10,6 +10,11 @@ export type WatchStatus =
   | { state: 'off'; reason: 'not-running' }
   | { state: 'off'; reason: 'problem'; message: string };
 
+/** Whether the mail program has to be started before anything can be seen: only when nothing answered at all. */
+export function needsMailcraftStarted(status: WatchStatus): boolean {
+  return status.state === 'off' && status.reason === 'not-running';
+}
+
 /** Everything the badges and the dashboard show. */
 export interface WatchSnapshot {
   status: WatchStatus;

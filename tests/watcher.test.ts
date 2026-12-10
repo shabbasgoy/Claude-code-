@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { HubItem } from '../src/main/notify/classify';
 import type { MailboxReading } from '../src/main/notify/mail-watch';
 import type { Alert } from '../src/main/notify/tracker';
-import { MailWatcher, type WatchSnapshot } from '../src/main/notify/watcher';
+import { MailWatcher, needsMailcraftStarted, type WatchSnapshot } from '../src/main/notify/watcher';
 import { NotRunningError } from '../src/main/mailcraft';
 
 const quote = (n: number): HubItem => ({
@@ -136,5 +136,16 @@ describe('MailWatcher', () => {
     const before = snapshots.length;
     await watcher.check();
     expect(snapshots).toHaveLength(before);
+  });
+});
+
+describe('needsMailcraftStarted', () => {
+  test('is true only when MailCraft is not there to ask', () => {
+    expect(needsMailcraftStarted({ state: 'off', reason: 'not-running' })).toBe(true);
+  });
+  test('is false when MailCraft answered, even with a problem', () => {
+    expect(needsMailcraftStarted({ state: 'off', reason: 'problem', message: 'the mailbox is still opening' })).toBe(false);
+    expect(needsMailcraftStarted({ state: 'watching' })).toBe(false);
+    expect(needsMailcraftStarted({ state: 'starting' })).toBe(false);
   });
 });

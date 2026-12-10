@@ -37,7 +37,7 @@ import { decideNavigation, decidePopup, type ServiceHosts } from './navigation';
 import { AlertCentre } from './notify/alert-centre';
 import { openMessage, readMailbox, type Ask } from './notify/mail-watch';
 import { badgesFor, noticesFor } from './notify/present';
-import { MailWatcher, type WatchSnapshot } from './notify/watcher';
+import { MailWatcher, needsMailcraftStarted, type WatchSnapshot } from './notify/watcher';
 import { singleFlight } from './single-flight';
 import { TABS, layout, tabById, type SiteTab, type Tab } from './tabs';
 import { plainUserAgent } from './user-agent';
@@ -398,7 +398,7 @@ function zoom(step: -1 | 0 | 1): void {
 function startWatching(): void {
   void (async () => {
     await watcher.check();
-    if (watcher.snapshot.status.state === 'off' && process.env.SLINGIN_HUB_START_MAILCRAFT !== '0') {
+    if (needsMailcraftStarted(watcher.snapshot.status) && process.env.SLINGIN_HUB_START_MAILCRAFT !== '0') {
       await showMailcraft();
     }
   })();
