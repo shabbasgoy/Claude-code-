@@ -18,8 +18,12 @@ function pathFor(platform: NodeJS.Platform): typeof nodePath.posix {
   return platform === 'win32' ? nodePath.win32 : nodePath.posix;
 }
 
-/** The folder MailCraft keeps its preferences and its control key in. */
+/**
+ * The folder MailCraft keeps its preferences and its control key in.
+ * SLINGIN_HUB_MAILCRAFT_SETTINGS names it outright, for a MailCraft that keeps them somewhere else.
+ */
 export function settingsDir(platform: NodeJS.Platform, env: Env, home: string): string {
+  if (env.SLINGIN_HUB_MAILCRAFT_SETTINGS) return env.SLINGIN_HUB_MAILCRAFT_SETTINGS;
   const p = pathFor(platform);
   if (platform === 'win32') return p.join(env.APPDATA ?? p.join(home, 'AppData', 'Roaming'), 'MailCraft');
   if (platform === 'darwin') return p.join(home, 'Library', 'Application Support', 'MailCraft');

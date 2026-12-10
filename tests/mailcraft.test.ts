@@ -26,6 +26,18 @@ describe('settingsDir', () => {
   test('on Linux it follows XDG_CONFIG_HOME when that is set', () => {
     expect(settingsDir('linux', { XDG_CONFIG_HOME: '/cfg' }, '/home/me')).toBe('/cfg/mailcraft');
   });
+  test.each(['darwin', 'linux', 'win32'] as const)(
+    'on %s a folder named in SLINGIN_HUB_MAILCRAFT_SETTINGS is used as it is',
+    (platform) => {
+      const env = { SLINGIN_HUB_MAILCRAFT_SETTINGS: '/elsewhere/mc', XDG_CONFIG_HOME: '/cfg', APPDATA: 'C:\\Roaming' };
+      expect(settingsDir(platform, env, '/home/me')).toBe('/elsewhere/mc');
+    },
+  );
+  test('an empty SLINGIN_HUB_MAILCRAFT_SETTINGS is ignored', () => {
+    expect(settingsDir('darwin', { SLINGIN_HUB_MAILCRAFT_SETTINGS: '' }, '/Users/me')).toBe(
+      '/Users/me/Library/Application Support/MailCraft',
+    );
+  });
 });
 
 test('the key file is named after the port', () => {

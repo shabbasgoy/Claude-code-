@@ -5,9 +5,10 @@ body { background: var(--ink); color: var(--text); overflow: hidden; user-select
   font-weight: 800; letter-spacing: 0.06em; font-size: 13px; white-space: nowrap;
 }
 .brand span { color: var(--accent); }
-.tabs { display: flex; align-items: stretch; flex: 1; min-width: 0; }
+/* Whatever does not fit is cut off here rather than drawn over the buttons on the right. */
+.tabs { display: flex; align-items: stretch; flex: 1; min-width: 0; overflow: hidden; }
 .tab {
-  position: relative; display: flex; align-items: center; gap: 8px;
+  position: relative; display: flex; align-items: center; gap: 8px; flex: none;
   padding: 0 18px; border: 0; background: transparent; color: var(--muted);
   font-weight: 600; cursor: pointer; white-space: nowrap;
 }
@@ -38,4 +39,14 @@ body { background: var(--ink); color: var(--text); overflow: hidden; user-select
 .nav .busy svg { animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .nav .busy svg { animation: none; } }
-@media (max-width: 1000px) { .tab kbd { display: none; } .tab { padding: 0 12px; } }
+/*
+  When the tabs do not fit beside the buttons, chrome.ts squeezes the strip one step at a time
+  (data-fit 0 to 4) until they do: shortcut hints go first, then the tabs narrow, then the name
+  on the left goes, and only as a last resort are the tab names shortened.
+*/
+.strip:not([data-fit='0']) .tab kbd { display: none; }
+.strip[data-fit='2'] .tab, .strip[data-fit='3'] .tab, .strip[data-fit='4'] .tab { padding: 0 10px; gap: 6px; }
+.strip[data-fit='3'] .brand, .strip[data-fit='4'] .brand { display: none; }
+.strip[data-fit='4'] .tab { flex: 0 1 auto; min-width: 0; }
+.strip[data-fit='4'] .tab > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.strip[data-fit='4'] .tab .badge { flex: none; }

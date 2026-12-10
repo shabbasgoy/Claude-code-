@@ -12,6 +12,7 @@ import {
   openGate,
   popupWindowOptions,
   shortcutsReachHub,
+  siteMayUse,
 } from '../src/main/shell-rules';
 
 describe('closeAction', () => {
@@ -240,5 +241,43 @@ describe('closingOrder', () => {
   });
   test('has nothing to order when nothing is open', () => {
     expect(closingOrder([], 'dashboard')).toEqual([]);
+  });
+});
+
+describe('siteMayUse', () => {
+  test.each(['clipboard-sanitized-write', 'fullscreen'])('a site may use %s', (permission) => {
+    expect(siteMayUse(permission)).toBe(true);
+  });
+
+  test.each([
+    'notifications',
+    'geolocation',
+    'media',
+    'mediaKeySystem',
+    'clipboard-read',
+    'local-fonts',
+    'window-management',
+    'idle-detection',
+    'midi',
+    'midiSysex',
+    'hid',
+    'serial',
+    'usb',
+    'pointerLock',
+    'keyboardLock',
+    'openExternal',
+    'storage-access',
+    'top-level-storage-access',
+    'fileSystem',
+    'display-capture',
+    'speaker-selection',
+    'unknown',
+  ])('a site may not use %s', (permission) => {
+    expect(siteMayUse(permission)).toBe(false);
+  });
+
+  test('a kind of permission that does not exist yet is refused', () => {
+    expect(siteMayUse('something-a-later-browser-adds')).toBe(false);
+    expect(siteMayUse('')).toBe(false);
   });
 });

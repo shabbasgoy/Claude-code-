@@ -9,6 +9,8 @@
     "build": "node scripts/build.mjs",
     "start": "npm run build && electron .",
     "test": "vitest run",
+    "test:app": "npm run build && vitest run --config vitest.app.config.mts",
+    "coverage": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "package": "npm run build && electron-builder"
   },
@@ -46,9 +48,11 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "^5.1.2",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "playwright-core": "1.63.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   }

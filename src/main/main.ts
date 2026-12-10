@@ -56,6 +56,7 @@ import {
   openGate,
   popupWindowOptions,
   shortcutsReachHub,
+  siteMayUse,
 } from './shell-rules';
 import { singleFlight } from './single-flight';
 import { TABS, layout, tabById, type SiteTab, type Tab } from './tabs';
@@ -240,9 +241,10 @@ function guard(contents: WebContents, service: ServiceHosts): void {
 function prepareSession(partition: string): void {
   const ses = session.fromPartition(partition);
   ses.setUserAgent(plainUserAgent(ses.getUserAgent()));
-  ses.setPermissionRequestHandler((_contents, permission, callback) => {
-    callback(permission === 'clipboard-sanitized-write' || permission === 'fullscreen');
-  });
+  ses.setPermissionRequestHandler((_contents, permission, callback) => callback(siteMayUse(permission)));
+  // Without this, Electron answers "yes" whenever a page only looks to see what it may use,
+  // and a site could then show notifications in the hub's name without ever asking.
+  ses.setPermissionCheckHandler((_contents, permission) => siteMayUse(permission));
 }
 
 function createSitePage(tab: SiteTab): WebContentsView {

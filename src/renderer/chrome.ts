@@ -9,6 +9,22 @@ const buttons: Record<NavAction, HTMLButtonElement> = {
   external: document.getElementById('external') as HTMLButtonElement,
 };
 const shortcutKey = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl+';
+const strip = document.querySelector('.strip') as HTMLElement;
+
+/**
+ * How far the strip can be squeezed when the tabs do not fit beside the buttons:
+ * 0 shows everything; 1 drops the shortcut hints; 2 also narrows the tabs;
+ * 3 also drops the name on the left; 4, the last resort, shortens the tab names.
+ */
+const TIGHTEST_FIT = 4;
+
+/** Squeezes the strip just enough for the tabs to fit, so a tab can never lie over a button. */
+function fit(): void {
+  for (let level = 0; level <= TIGHTEST_FIT; level += 1) {
+    strip.dataset.fit = String(level);
+    if (tabsEl.scrollWidth <= tabsEl.clientWidth) return;
+  }
+}
 
 function render(state: HubState): void {
   if (tabsEl.childElementCount !== state.tabs.length) {
@@ -50,11 +66,14 @@ function render(state: HubState): void {
   buttons.home.disabled = !state.browsable;
   buttons.external.disabled = !state.browsable;
   buttons.reload.classList.toggle('busy', state.loading);
+  // A count appearing or growing makes its tab wider.
+  fit();
 }
 
 for (const [action, button] of Object.entries(buttons) as Array<[NavAction, HTMLButtonElement]>) {
   button.addEventListener('click', () => window.hub.nav(action));
 }
 
+window.addEventListener('resize', fit);
 window.hub.onState(render);
 void window.hub.getState().then(render);

@@ -81,6 +81,18 @@ export function shortcutsReachHub(hub: { visible: boolean; minimized: boolean; o
 }
 
 /** How many pop-up windows the tabs may have open between them. */
+/** The only things a site in a tab may use: copying to the clipboard, and going full screen. */
+const SITE_MAY_USE: ReadonlySet<string> = new Set(['clipboard-sanitized-write', 'fullscreen']);
+
+/**
+ * Whether a site may use something the browser guards (the camera, the location, notifications…).
+ * The same answer is given when a site asks and when it only looks to see what it already has,
+ * so a site is never told it holds a permission it was not given.
+ */
+export function siteMayUse(permission: string): boolean {
+  return SITE_MAY_USE.has(permission);
+}
+
 export const MAX_POPUPS = 8;
 
 /** Whether a page may open one more window. A page stuck in a loop cannot fill the screen. */
