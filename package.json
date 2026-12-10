@@ -27,8 +27,14 @@
     },
     "mac": {
       "target": [
-        "dmg"
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
       ],
+      "artifactName": "Slingin-Equipment-HUB-mac.${ext}",
       "category": "public.app-category.business",
       "identity": "-",
       "hardenedRuntime": false

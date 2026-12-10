@@ -23,12 +23,12 @@ Xero, Stripe and Claude as tabs, with MailCraft one click away.
   too busy to answer within five seconds is asked about by name ("Xero is not
   answering").
 - If a page cannot be loaded, the tab says so with a **Try again** link.
+  Reload tries the same address again, and Back returns to the page you were
+  on before.
 - If a page stops working (its part of the program crashes), the tab says
   "stopped working" with a **Load it again** link. Anything typed into that
   page and not saved is lost; the other tabs are not affected.
 - If a page closes itself, its tab opens again on its first page.
-  Reload tries the same address again, and Back returns to the page you were
-  on before.
 - Sites in the tabs may copy to the clipboard and go full screen. The camera,
   microphone, location and notifications are refused.
 - The Mail tab starts MailCraft, or brings it to the front if it is running.

@@ -1,0 +1,55 @@
+# Builds the Mac install file on one of GitHub's Macs, tests it there, and posts it on the
+# Releases page. Runs on every push to the working branch; a version is posted only once
+# (see scripts/publish-mac-app.sh).
+name: Mac app
+
+on:
+  push:
+    branches:
+      - claude/wonderful-wozniak-8ubtv5
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests on a Mac
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Type check
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: App scenarios (the real window, driven through its paces)
+        run: npm run test:app
+
+  package:
+    name: Install file
+    needs: test
+    # Built and checked even when a test failed, so that both results are known; posted only when everything passed.
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the install file
+        run: npm run package -- --mac --publish never
+      - name: Check the install file (open it, copy the app out, start it)
+        run: bash scripts/check-mac-app.sh release/Slingin-Equipment-HUB-mac.dmg
