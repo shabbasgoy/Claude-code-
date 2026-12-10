@@ -53,6 +53,11 @@ export class ControlError extends Error {
   override name = 'ControlError';
 }
 
+/** Nothing answered on the control port at all: MailCraft is closed, or was started without the port. */
+export class NotRunningError extends ControlError {
+  override name = 'NotRunningError';
+}
+
 export interface ControlCall {
   port: number;
   key: string;
@@ -96,7 +101,10 @@ function lineReader(socket: Socket): () => Promise<string> {
     failure ??= e;
     pump();
   };
-  socket.on('error', (e) => fail(new ControlError(`MailCraft's control port: ${e.message}`)));
+  socket.on('error', (e: NodeJS.ErrnoException) => {
+    const message = `MailCraft's control port: ${e.message}`;
+    fail(e.code === 'ECONNREFUSED' ? new NotRunningError(message) : new ControlError(message));
+  });
   socket.on('close', () => fail(new ControlError('MailCraft closed the connection')));
 
   return () =>

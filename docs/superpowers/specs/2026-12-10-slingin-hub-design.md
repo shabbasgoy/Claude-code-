@@ -1,7 +1,7 @@
 # Slingin Equipment HUB: design
 
 Date: 2026-12-10
-Status: shell built; engine and dashboard not started; open items in section 10 unanswered
+Status: shell and notifications (6.6) built; engine and order dashboard not started; open items in section 10 unanswered
 
 This repository is public. Nothing in it may contain customer names,
 addresses, prices, supplier costs, keys or tokens. Examples below use
@@ -227,11 +227,13 @@ mailbox. Call: "integrated" means:
   notification email in MailCraft, and "Reply to customer" starts a reply
   there.
 - The engine does not read or send mail through MailCraft. It connects to the
-  mailbox itself (6.4). Reason: MailCraft's commands act on the window the
-  owner is looking at, so reading mail through it would move things around
-  under the owner's hands, and it is beta software that the automation should
+  mailbox itself (6.4). Reason: most of MailCraft's commands act on the window
+  the owner is looking at, and it is beta software that the automation should
   not depend on. Because both use the same mailbox, anything the engine sends
   appears in MailCraft's Sent folder.
+- Notifications (6.6) are the exception: they read through MailCraft, using
+  only its list commands that are documented to leave the window alone.
+  Nothing is created or sent on the strength of them.
 
 If MailCraft is not installed or its control port cannot be reached, the Mail
 tab says so and the rest of the program works unchanged.
@@ -281,6 +283,54 @@ safely lands there with the reason in plain words.
 A Settings screen holds: the three connections and their status, the
 supplier's name and email addresses, the Xero accounts and tax settings to
 use, and the auto-send switches (7.3).
+
+### 6.6 Notifications (built)
+
+What the owner asked for: a live number on the app's Dock icon that goes down
+as items are opened, and notifications that show as banners and stay in
+Notification Centre.
+
+- **An item** is an unread email from the website's orders address whose
+  subject is a quote request or a new order (section 3). Call: unread means
+  waiting; opened means read.
+- **Where the hub looks.** MailCraft's control port, every 20 seconds: the
+  folder list for the inbox's unread count, and a search of the inbox for
+  unread mail from the orders address. Both are read-only and do not move the
+  owner's window. Call: this needs no mailbox password in the hub and reuses
+  the mail program the owner already signs in to. The cost is that nothing is
+  seen while MailCraft is closed, so the hub starts MailCraft when the hub
+  starts.
+- **Counts.** Dock badge and Dashboard tab: waiting items. Mail tab: unread
+  mail in the inbox. Xero and Stripe tabs have no badge until the engine is
+  connected to them.
+- **Counting down.** Pressing Open on an item shows its email in MailCraft,
+  marks it read and takes it off the count at once. Reading the email in
+  MailCraft takes it off at the next look. If MailCraft could not open the
+  email, the item stays.
+- **Announcing.** Each item is announced once. A few new items get one
+  notification each; more than three at once, or whatever is already waiting
+  when the hub starts, get a single summary. Opening an item clears its
+  notification; when nothing is left waiting every notification is cleared.
+- **When MailCraft cannot be reached** the last known list and counts stay on
+  show and the Dashboard says it is not watching and why.
+
+Limits, stated to the owner:
+
+- Notifications arrive only while the hub is running (its window may be
+  closed). Push while the hub is quit would need a server and an Apple
+  developer account, and is not built.
+- macOS delivers notifications only from a signed app. The build signs the
+  app on the owner's Mac without a certificate ("ad-hoc"). Whether macOS
+  accepts that for notifications and the Dock badge has not been tried on a
+  Mac; if it does not, an Apple developer certificate is the fix.
+- A sender address can be forged, so an email is enough to announce an item
+  but not to act on one. When the engine automates anything from an order
+  email it must first confirm the order by its Stripe payment reference
+  (7.1) and should check the email's authentication results.
+
+The pieces (classifying an email, tracking what is waiting, deciding what to
+announce) take plain data in and give plain data out, so Stripe and Xero
+events from the engine can feed the same counts later.
 
 ## 7. The flow
 

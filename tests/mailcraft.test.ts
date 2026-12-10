@@ -3,6 +3,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   ControlError,
+  NotRunningError,
   callControl,
   controlKeyPath,
   executableCandidates,
@@ -138,6 +139,20 @@ describe('callControl', () => {
     const port = gone.port;
     await gone.close();
     await expect(callControl({ port, key: KEY, method: 'ui.focus' })).rejects.toBeInstanceOf(ControlError);
+  });
+
+  test('says MailCraft is not running when nothing is listening on the port', async () => {
+    const gone = await fakeMailcraft();
+    const port = gone.port;
+    await gone.close();
+    await expect(callControl({ port, key: KEY, method: 'ui.focus' })).rejects.toBeInstanceOf(NotRunningError);
+  });
+
+  test('does not take a refused command for MailCraft being closed', async () => {
+    fake = await fakeMailcraft({ reply: () => ({ ok: false, error: 'unknown command `nope`' }) });
+    const failure = await callControl({ port: fake.port, key: KEY, method: 'nope' }).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ControlError);
+    expect(failure).not.toBeInstanceOf(NotRunningError);
   });
 });
 

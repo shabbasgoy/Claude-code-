@@ -12,21 +12,33 @@
       <h1>Dashboard</h1>
       <p class="lede">Everything for running orders, in one window.</p>
 
+      <section aria-labelledby="new-h">
+        <h2 id="new-h">New from the website <span class="count" id="new-count" hidden></span></h2>
+        <div class="status" id="watch" role="status">Checking MailCraft for new website emails…</div>
+        <button type="button" class="primary" id="watch-open" hidden>Open MailCraft</button>
+        <ul class="items" id="items"></ul>
+        <p class="note" id="items-note" role="status"></p>
+        <p class="note">
+          A quote request or order stays here until its email has been opened. Invoice, payment and
+          purchase order status are not built yet: use the Admin, Xero and Stripe tabs for those.
+        </p>
+      </section>
+
       <section aria-labelledby="open-h">
         <h2 id="open-h">Open</h2>
         <div class="cards" id="cards"></div>
       </section>
 
-      <section aria-labelledby="orders-h">
-        <h2 id="orders-h">Quotes and orders</h2>
-        <div class="empty">
-          <strong>Not connected yet.</strong>
-          <p>
-            This is where website quote requests and paid orders will be listed with their invoice,
-            payment and purchase order status. That part has not been built. For now, use the Admin,
-            Xero and Stripe tabs.
-          </p>
-        </div>
+      <section aria-labelledby="alerts-h">
+        <h2 id="alerts-h">Notifications</h2>
+        <p class="note">
+          The hub shows a banner when a quote request or order arrives, keeps it in Notification
+          Centre, and shows the number waiting on its Dock icon. On a Mac this needs your say-so:
+          System Settings › Notifications › Slingin Equipment HUB, with Allow notifications and
+          Badges switched on.
+        </p>
+        <button type="button" class="primary" id="test-alert">Send a test notification</button>
+        <p class="note" id="test-result" role="status"></p>
       </section>
     </main>
     <script src="dashboard.js"></script>

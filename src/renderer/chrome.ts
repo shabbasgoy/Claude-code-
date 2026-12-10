@@ -1,4 +1,4 @@
-import type { HubState, NavAction } from '../shared';
+import { badgeText, type HubState, type NavAction } from '../shared';
 
 const tabsEl = document.getElementById('tabs') as HTMLDivElement;
 const buttons: Record<NavAction, HTMLButtonElement> = {
@@ -21,16 +21,28 @@ function render(state: HubState): void {
         button.setAttribute('role', 'tab');
         const label = document.createElement('span');
         label.textContent = tab.label;
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.hidden = true;
         const hint = document.createElement('kbd');
         hint.textContent = `${shortcutKey}${index + 1}`;
-        button.append(label, hint);
+        button.append(label, badge, hint);
         button.addEventListener('click', () => window.hub.select(tab.id));
         return button;
       }),
     );
   }
   for (const button of tabsEl.querySelectorAll<HTMLButtonElement>('.tab')) {
+    const tab = state.tabs.find((candidate) => candidate.id === button.dataset.id);
     button.setAttribute('aria-selected', String(button.dataset.id === state.activeId));
+    const count = state.badges[button.dataset.id ?? ''] ?? 0;
+    const text = badgeText(count);
+    const badge = button.querySelector<HTMLSpanElement>('.badge');
+    if (badge) {
+      badge.textContent = text;
+      badge.hidden = text === '';
+    }
+    if (tab) button.setAttribute('aria-label', text ? `${tab.label}, ${count} waiting` : tab.label);
   }
   buttons.back.disabled = !state.canGoBack;
   buttons.forward.disabled = !state.canGoForward;

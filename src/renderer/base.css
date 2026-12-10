@@ -13,6 +13,7 @@
   --rule: #dedcd4;
   --good: #0c7a53;
   --bad: #b3261e;
+  --alert: #e5372b;
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   font-size: 14px;
 }

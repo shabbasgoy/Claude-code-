@@ -1,0 +1,113 @@
+import { describe, expect, test } from 'vitest';
+import type { HubItem } from '../src/main/notify/classify';
+import { ItemTracker, alertsFor, describeItem } from '../src/main/notify/tracker';
+
+const quote = (n: number, receivedAt = `2026-12-0${n}T09:00:00Z`): HubItem => ({
+  key: `mail:${n}`,
+  kind: 'quote',
+  mailId: n,
+  customer: `Customer ${n}`,
+  itemCount: n,
+  receivedAt,
+});
+const order = (n: number): HubItem => ({
+  key: `mail:${n}`,
+  kind: 'order',
+  mailId: n,
+  orderNumber: `SL-100${n}`,
+  total: '$110.00',
+  customer: `Customer ${n}`,
+  receivedAt: `2026-12-0${n}T09:00:00Z`,
+});
+
+describe('ItemTracker', () => {
+  test('counts what is waiting when it first looks, and says it is the first look', () => {
+    const tracker = new ItemTracker();
+    const change = tracker.update([quote(1), order(2)]);
+    expect(change).toEqual({ initial: true, added: [quote(1), order(2)] });
+    expect(tracker.count).toBe(2);
+  });
+  test('lists the newest item first', () => {
+    const tracker = new ItemTracker();
+    tracker.update([quote(1), quote(3), quote(2)]);
+    expect(tracker.items.map((i) => i.key)).toEqual(['mail:3', 'mail:2', 'mail:1']);
+  });
+  test('reports only the items it has not seen before', () => {
+    const tracker = new ItemTracker();
+    tracker.update([quote(1)]);
+    expect(tracker.update([quote(1), order(2)])).toEqual({ initial: false, added: [order(2)] });
+  });
+  test('counts down when an item has been read in the mail program', () => {
+    const tracker = new ItemTracker();
+    tracker.update([quote(1), order(2)]);
+    tracker.update([order(2)]);
+    expect(tracker.count).toBe(1);
+  });
+  test('counts down at once when an item is opened from the hub', () => {
+    const tracker = new ItemTracker();
+    tracker.update([quote(1), order(2)]);
+    expect(tracker.open('mail:1')).toBe(true);
+    expect(tracker.count).toBe(1);
+  });
+  test('keeps an opened item out even while the mail program still shows it unread', () => {
+    const tracker = new ItemTracker();
+    tracker.update([quote(1)]);
+    tracker.open('mail:1');
+    expect(tracker.update([quote(1)]).added).toEqual([]);
+    expect(tracker.count).toBe(0);
+  });
+  test('brings an item back, without a new alert, when it is marked unread again later', () => {
+    const tracker = new ItemTracker();
+    tracker.update([quote(1)]);
+    tracker.open('mail:1');
+    tracker.update([]);
+    expect(tracker.update([quote(1)]).added).toEqual([]);
+    expect(tracker.count).toBe(1);
+  });
+  test('opening something that is not waiting changes nothing', () => {
+    const tracker = new ItemTracker();
+    tracker.update([quote(1)]);
+    expect(tracker.open('mail:9')).toBe(false);
+    expect(tracker.count).toBe(1);
+  });
+});
+
+describe('describeItem', () => {
+  test('describes a quote request', () => {
+    expect(describeItem(quote(2))).toEqual({ title: 'New quote request', body: 'Customer 2 · 2 items' });
+  });
+  test('describes a quote request for one item', () => {
+    expect(describeItem(quote(1)).body).toBe('Customer 1 · 1 item');
+  });
+  test('describes a paid order', () => {
+    expect(describeItem(order(3))).toEqual({ title: 'New order SL-1003', body: '$110.00 · Customer 3' });
+  });
+});
+
+describe('alertsFor', () => {
+  test('says nothing when nothing is new', () => {
+    expect(alertsFor({ initial: false, added: [] })).toEqual([]);
+    expect(alertsFor({ initial: true, added: [] })).toEqual([]);
+  });
+  test('gives one alert per new item when a few arrive', () => {
+    expect(alertsFor({ initial: false, added: [quote(2), order(3)] })).toEqual([
+      { key: 'mail:2', title: 'New quote request', body: 'Customer 2 · 2 items' },
+      { key: 'mail:3', title: 'New order SL-1003', body: '$110.00 · Customer 3' },
+    ]);
+  });
+  test('gives a single summary when many arrive at once', () => {
+    expect(alertsFor({ initial: false, added: [quote(1), quote(2), quote(3), order(4)] })).toEqual([
+      { title: '4 new from the website', body: '3 quote requests and 1 order' },
+    ]);
+  });
+  test('gives a single summary of what was already waiting at start-up', () => {
+    expect(alertsFor({ initial: true, added: [quote(1), order(2), order(3)] })).toEqual([
+      { title: '3 waiting from the website', body: '1 quote request and 2 orders' },
+    ]);
+  });
+  test('names only the kind that is present', () => {
+    expect(alertsFor({ initial: true, added: [order(2)] })).toEqual([
+      { title: '1 waiting from the website', body: '1 order' },
+    ]);
+  });
+});

@@ -1,0 +1,140 @@
+import { describe, expect, test } from 'vitest';
+import type { HubItem } from '../src/main/notify/classify';
+import type { MailboxReading } from '../src/main/notify/mail-watch';
+import type { Alert } from '../src/main/notify/tracker';
+import { MailWatcher, type WatchSnapshot } from '../src/main/notify/watcher';
+import { NotRunningError } from '../src/main/mailcraft';
+
+const quote = (n: number): HubItem => ({
+  key: `mail:${n}`,
+  kind: 'quote',
+  mailId: n,
+  customer: `Customer ${n}`,
+  itemCount: 2,
+  receivedAt: `2026-12-0${n}T09:00:00Z`,
+});
+
+/** A watcher fed from a list of readings; an Error in the list is a failed reading. */
+function setUp(readings: Array<MailboxReading | Error>) {
+  const alerts: Alert[] = [];
+  const snapshots: WatchSnapshot[] = [];
+  let reads = 0;
+  const watcher = new MailWatcher({
+    read: async () => {
+      const next = readings[Math.min(reads, readings.length - 1)];
+      reads += 1;
+      if (next === undefined || next instanceof Error) throw next ?? new Error('no reading was set up');
+      return next;
+    },
+    alert: (alert) => alerts.push(alert),
+    changed: (snapshot) => snapshots.push(snapshot),
+  });
+  return { watcher, alerts, snapshots, reads: () => reads };
+}
+
+describe('MailWatcher', () => {
+  test('has nothing to show before its first look', () => {
+    const { watcher } = setUp([{ items: [], unreadMail: 0 }]);
+    expect(watcher.snapshot).toEqual({ status: { state: 'starting' }, items: [], unreadMail: 0 });
+  });
+
+  test('lists what is waiting after a look, and says it is watching', async () => {
+    const { watcher, snapshots } = setUp([{ items: [quote(1), quote(2)], unreadMail: 7 }]);
+    await watcher.check();
+    expect(watcher.snapshot).toEqual({
+      status: { state: 'watching' },
+      items: [quote(2), quote(1)],
+      unreadMail: 7,
+    });
+    expect(snapshots.at(-1)).toEqual(watcher.snapshot);
+  });
+
+  test('announces once what was already waiting at start-up', async () => {
+    const { watcher, alerts } = setUp([{ items: [quote(1), quote(2)], unreadMail: 2 }]);
+    await watcher.check();
+    await watcher.check();
+    expect(alerts).toEqual([{ title: '2 waiting from the website', body: '2 quote requests' }]);
+  });
+
+  test('announces an item that arrives later', async () => {
+    const { watcher, alerts } = setUp([
+      { items: [], unreadMail: 0 },
+      { items: [quote(1)], unreadMail: 1 },
+    ]);
+    await watcher.check();
+    await watcher.check();
+    expect(alerts).toEqual([{ key: 'mail:1', title: 'New quote request', body: 'Customer 1 · 2 items' }]);
+  });
+
+  test('keeps the last count on show when MailCraft is closed, and says it is not watching', async () => {
+    const { watcher } = setUp([{ items: [quote(1)], unreadMail: 3 }, new NotRunningError('nothing is listening')]);
+    await watcher.check();
+    await watcher.check();
+    expect(watcher.snapshot).toEqual({
+      status: { state: 'off', reason: 'not-running' },
+      items: [quote(1)],
+      unreadMail: 3,
+    });
+  });
+
+  test('gives the reason when a look fails for any other cause', async () => {
+    const { watcher } = setUp([new Error('the mailbox is still opening')]);
+    await watcher.check();
+    expect(watcher.snapshot.status).toEqual({
+      state: 'off',
+      reason: 'problem',
+      message: 'the mailbox is still opening',
+    });
+  });
+
+  test('does not announce again what it had already announced before MailCraft was closed', async () => {
+    const { watcher, alerts } = setUp([
+      { items: [quote(1)], unreadMail: 1 },
+      new NotRunningError('nothing is listening'),
+      { items: [quote(1)], unreadMail: 1 },
+    ]);
+    await watcher.check();
+    await watcher.check();
+    await watcher.check();
+    expect(alerts).toHaveLength(1);
+    expect(watcher.snapshot.status).toEqual({ state: 'watching' });
+  });
+
+  test('takes an opened item off the list at once and hands it back', async () => {
+    const { watcher, snapshots } = setUp([{ items: [quote(1), quote(2)], unreadMail: 2 }]);
+    await watcher.check();
+    const before = snapshots.length;
+    expect(watcher.open('mail:1')).toEqual(quote(1));
+    expect(watcher.snapshot.items).toEqual([quote(2)]);
+    expect(snapshots).toHaveLength(before + 1);
+  });
+
+  test('says nothing changed when asked to open something that is not waiting', async () => {
+    const { watcher, snapshots } = setUp([{ items: [quote(1)], unreadMail: 1 }]);
+    await watcher.check();
+    const before = snapshots.length;
+    expect(watcher.open('mail:9')).toBeNull();
+    expect(snapshots).toHaveLength(before);
+  });
+
+  test('takes one off the unread mail count when an item is opened', async () => {
+    const { watcher } = setUp([{ items: [quote(1)], unreadMail: 5 }]);
+    await watcher.check();
+    watcher.open('mail:1');
+    expect(watcher.snapshot.unreadMail).toBe(4);
+  });
+
+  test('looks once when asked twice at the same moment', async () => {
+    const { watcher, reads } = setUp([{ items: [], unreadMail: 0 }]);
+    await Promise.all([watcher.check(), watcher.check()]);
+    expect(reads()).toBe(1);
+  });
+
+  test('does not report a change when a look finds everything as it was', async () => {
+    const { watcher, snapshots } = setUp([{ items: [quote(1)], unreadMail: 1 }]);
+    await watcher.check();
+    const before = snapshots.length;
+    await watcher.check();
+    expect(snapshots).toHaveLength(before);
+  });
+});

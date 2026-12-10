@@ -1,0 +1,88 @@
+import { NotRunningError } from '../mailcraft';
+import { singleFlight } from '../single-flight';
+import type { HubItem } from './classify';
+import type { MailboxReading } from './mail-watch';
+import { ItemTracker, alertsFor, type Alert } from './tracker';
+
+export type WatchStatus =
+  | { state: 'starting' }
+  | { state: 'watching' }
+  | { state: 'off'; reason: 'not-running' }
+  | { state: 'off'; reason: 'problem'; message: string };
+
+/** Everything the badges and the dashboard show. */
+export interface WatchSnapshot {
+  status: WatchStatus;
+  /** Website items still waiting to be opened, newest first. */
+  items: HubItem[];
+  unreadMail: number;
+}
+
+export interface WatcherDeps {
+  /** Looks at the mailbox. Throws NotRunningError when the mail program is not there to ask. */
+  read: () => Promise<MailboxReading>;
+  /** Shows one alert to the owner. */
+  alert: (alert: Alert) => void;
+  /** Called whenever what is on show has changed. */
+  changed: (snapshot: WatchSnapshot) => void;
+}
+
+/**
+ * Keeps the counts current. Each `check()` looks at the mailbox once; the
+ * owner of the watcher decides how often. When a look fails the last known
+ * items stay on show, so a badge never drops to nothing just because the
+ * mail program was closed.
+ */
+export class MailWatcher {
+  private readonly tracker = new ItemTracker();
+  private status: WatchStatus = { state: 'starting' };
+  private unreadMail = 0;
+  private told = '';
+
+  /** Look at the mailbox now. Calls made while a look is under way share that look. */
+  readonly check: () => Promise<void>;
+
+  constructor(private readonly deps: WatcherDeps) {
+    this.check = singleFlight(() => this.look());
+  }
+
+  get snapshot(): WatchSnapshot {
+    return { status: this.status, items: this.tracker.items, unreadMail: this.unreadMail };
+  }
+
+  /** Takes an item off the list because the owner is opening it; gives the item back, or null if it was not waiting. */
+  open(key: string): HubItem | null {
+    const item = this.tracker.items.find((candidate) => candidate.key === key);
+    if (!item || !this.tracker.open(key)) return null;
+    this.unreadMail = Math.max(0, this.unreadMail - 1);
+    this.tell();
+    return item;
+  }
+
+  private async look(): Promise<void> {
+    let reading: MailboxReading;
+    try {
+      reading = await this.deps.read();
+    } catch (error) {
+      this.status =
+        error instanceof NotRunningError
+          ? { state: 'off', reason: 'not-running' }
+          : { state: 'off', reason: 'problem', message: error instanceof Error ? error.message : String(error) };
+      this.tell();
+      return;
+    }
+    const change = this.tracker.update(reading.items);
+    this.unreadMail = reading.unreadMail;
+    this.status = { state: 'watching' };
+    this.tell();
+    for (const alert of alertsFor(change)) this.deps.alert(alert);
+  }
+
+  private tell(): void {
+    const snapshot = this.snapshot;
+    const now = JSON.stringify(snapshot);
+    if (now === this.told) return;
+    this.told = now;
+    this.deps.changed(snapshot);
+  }
+}

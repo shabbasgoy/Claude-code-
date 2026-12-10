@@ -1,5 +1,14 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { CHANNELS, type HubApi, type HubState, type MailcraftStatus, type NavAction } from '../shared';
+import {
+  CHANNELS,
+  type HubApi,
+  type HubState,
+  type MailcraftStatus,
+  type NavAction,
+  type Notices,
+  type OpenItemResult,
+  type TestNotificationResult,
+} from '../shared';
 
 const api: HubApi = {
   getState: () => ipcRenderer.invoke(CHANNELS.getState) as Promise<HubState>,
@@ -12,6 +21,12 @@ const api: HubApi = {
   onMailcraft: (listener) => {
     ipcRenderer.on(CHANNELS.mailcraft, (_event, status: MailcraftStatus) => listener(status));
   },
+  getNotices: () => ipcRenderer.invoke(CHANNELS.getNotices) as Promise<Notices>,
+  onNotices: (listener) => {
+    ipcRenderer.on(CHANNELS.notices, (_event, notices: Notices) => listener(notices));
+  },
+  openItem: (key: string) => ipcRenderer.invoke(CHANNELS.openItem, key) as Promise<OpenItemResult>,
+  testNotification: () => ipcRenderer.invoke(CHANNELS.testNotification) as Promise<TestNotificationResult>,
 };
 
 contextBridge.exposeInMainWorld('hub', api);

@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   BaseWindow,
   Menu,
+  Notification,
   WebContentsView,
   app,
   ipcMain,
@@ -13,22 +14,46 @@ import {
   type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron';
-import { APP_NAME, CHANNELS, type HubState, type MailcraftStatus, type NavAction } from '../shared';
+import {
+  APP_NAME,
+  CHANNELS,
+  type HubState,
+  type MailcraftStatus,
+  type NavAction,
+  type OpenItemResult,
+  type TestNotificationResult,
+} from '../shared';
 import { errorPageUrl } from './error-page';
 import {
   DEFAULT_CONTROL_PORT,
+  NotRunningError,
+  callControl,
   controlKeyPath,
   executableCandidates,
   openMailcraft,
   settingsDir,
 } from './mailcraft';
 import { decideNavigation, decidePopup, type ServiceHosts } from './navigation';
+import { AlertCentre } from './notify/alert-centre';
+import { openMessage, readMailbox, type Ask } from './notify/mail-watch';
+import { badgesFor, noticesFor } from './notify/present';
+import { MailWatcher, type WatchSnapshot } from './notify/watcher';
 import { singleFlight } from './single-flight';
 import { TABS, layout, tabById, type SiteTab, type Tab } from './tabs';
 import { plainUserAgent } from './user-agent';
 
 const CHROME_HEIGHT = 48;
 const PRELOAD = path.join(__dirname, 'preload.js');
+/** The addresses the website sends its quote-request and order emails from: its own orders mailbox, unless set otherwise. */
+function websiteSenders(): string[] {
+  const set = process.env.SLINGIN_HUB_WEBSITE_SENDERS;
+  if (set) return set.split(',').map((address) => address.trim()).filter(Boolean);
+  const website = tabById('website');
+  return website?.kind === 'site' && website.hosts[0] ? [`orders@${website.hosts[0]}`] : [];
+}
+const WEBSITE_SENDERS = websiteSenders();
+/** How often the hub looks for new mail. */
+const WATCH_EVERY_MS = 20_000;
 
 let window: BaseWindow | undefined;
 let chrome: WebContentsView | undefined;
@@ -134,6 +159,7 @@ function currentState(): HubState {
     canGoBack: browsable && (contents?.navigationHistory.canGoBack() ?? false),
     canGoForward: browsable && (contents?.navigationHistory.canGoForward() ?? false),
     loading: browsable && (contents?.isLoading() ?? false),
+    badges: badgesFor(watcher.snapshot),
   };
 }
 
@@ -188,19 +214,23 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
+const CONTROL_PORT = Number(process.env.SLINGIN_HUB_MAILCRAFT_PORT) || DEFAULT_CONTROL_PORT;
+
+/** The key MailCraft wrote for its control port, or null when it is not running with one. */
+async function readControlKey(): Promise<string | null> {
+  const keyFile = controlKeyPath(settingsDir(process.platform, process.env, homedir()), CONTROL_PORT, process.platform);
+  try {
+    return (await readFile(keyFile, 'utf8')).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 async function runMailcraft(): Promise<MailcraftStatus> {
-  const port = Number(process.env.SLINGIN_HUB_MAILCRAFT_PORT) || DEFAULT_CONTROL_PORT;
-  const keyFile = controlKeyPath(settingsDir(process.platform, process.env, homedir()), port, process.platform);
   try {
     return await openMailcraft({
-      port,
-      readKey: async () => {
-        try {
-          return (await readFile(keyFile, 'utf8')).trim() || null;
-        } catch {
-          return null;
-        }
-      },
+      port: CONTROL_PORT,
+      readKey: readControlKey,
       candidates: executableCandidates(process.platform, process.env),
       exists,
       launch: (executable, args) => {
@@ -223,8 +253,104 @@ const showMailcraft = singleFlight(async (): Promise<MailcraftStatus> => {
   tell({ state: 'opening' });
   const status = await runMailcraft();
   tell(status);
+  // Look for mail as soon as MailCraft has had a moment to come up, rather than at the next round.
+  for (const delay of [1500, 5000, 10_000]) setTimeout(() => void watcher.check(), delay).unref();
   return status;
 });
+
+/** Asks the running MailCraft one thing over its control port. */
+const askMailcraft: Ask = async (method, params) => {
+  const key = await readControlKey();
+  if (!key) throw new NotRunningError('MailCraft is not running with its control port');
+  return callControl({ port: CONTROL_PORT, key, method, params, timeoutMs: 8000 });
+};
+
+/** Brings the hub to the front on one of its tabs. */
+function revealHub(tabId: string): void {
+  if (!window) createWindow();
+  if (window?.isMinimized()) window.restore();
+  window?.show();
+  window?.focus();
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  selectTab(tabId);
+}
+
+const alerts = new AlertCentre({
+  post: (alert, handlers) => {
+    if (!Notification.isSupported()) return null;
+    const notification = new Notification({ title: alert.title, body: alert.body });
+    notification.on('click', handlers.clicked);
+    notification.on('close', handlers.gone);
+    notification.on('failed', handlers.gone);
+    notification.show();
+    return notification;
+  },
+  reveal: () => revealHub('dashboard'),
+});
+
+function sendNotices(snapshot: WatchSnapshot): void {
+  const notices = noticesFor(snapshot);
+  for (const contents of trusted) {
+    if (!contents.isDestroyed()) contents.send(CHANNELS.notices, notices);
+  }
+}
+
+/** Puts the new counts everywhere they show: the Dock icon, the tabs and the Dashboard. */
+function showCounts(snapshot: WatchSnapshot): void {
+  app.setBadgeCount(snapshot.items.length);
+  if (snapshot.items.length === 0) alerts.dismissAll();
+  sendState();
+  sendNotices(snapshot);
+}
+
+const watcher = new MailWatcher({
+  read: () => readMailbox(askMailcraft, WEBSITE_SENDERS),
+  alert: (alert) => alerts.show(alert),
+  changed: showCounts,
+});
+
+/** Opens a waiting item's email in MailCraft; once that has worked the item stops counting. */
+async function openItem(key: string): Promise<OpenItemResult> {
+  const item = watcher.snapshot.items.find((candidate) => candidate.key === key);
+  if (!item) return { state: 'gone' };
+  try {
+    await openMessage(askMailcraft, item.mailId);
+  } catch (error) {
+    if (error instanceof NotRunningError) {
+      void showMailcraft();
+      return { state: 'mail-closed' };
+    }
+    return { state: 'failed', message: error instanceof Error ? error.message : String(error) };
+  }
+  watcher.open(key);
+  alerts.dismiss(key);
+  void watcher.check();
+  return { state: 'opened' };
+}
+
+/** Shows one notification so the owner can see whether the Mac lets them through. */
+function testNotification(): Promise<TestNotificationResult> {
+  if (!Notification.isSupported()) return Promise.resolve({ state: 'unsupported' });
+  return new Promise((resolve) => {
+    const notification = new Notification({ title: APP_NAME, body: 'Notifications are working.' });
+    // Held until it is closed, so a click on it still reaches the hub.
+    testNotifications.add(notification);
+    const finish = (result: TestNotificationResult): void => {
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ state: 'sent' }), 3000);
+    notification.once('show', () => finish({ state: 'shown' }));
+    notification.once('failed', (_event, error) => {
+      testNotifications.delete(notification);
+      finish({ state: 'failed', message: error });
+    });
+    notification.once('close', () => testNotifications.delete(notification));
+    notification.on('click', () => revealHub('dashboard'));
+    notification.show();
+  });
+}
+const testNotifications = new Set<Notification>();
 
 function buildMenu(): void {
   const mac = process.platform === 'darwin';
@@ -262,6 +388,21 @@ function zoom(step: -1 | 0 | 1): void {
   const contents = pages.get(activeId)?.webContents;
   if (!contents) return;
   contents.setZoomLevel(step === 0 ? 0 : Math.max(-3, Math.min(3, contents.getZoomLevel() + step * 0.5)));
+}
+
+/**
+ * Starts looking for new mail, and keeps looking while the hub runs (on a Mac
+ * that includes while its window is closed). New mail can only be seen through
+ * MailCraft, so MailCraft is started alongside the hub when it is not running.
+ */
+function startWatching(): void {
+  void (async () => {
+    await watcher.check();
+    if (watcher.snapshot.status.state === 'off' && process.env.SLINGIN_HUB_START_MAILCRAFT !== '0') {
+      await showMailcraft();
+    }
+  })();
+  setInterval(() => void watcher.check(), WATCH_EVERY_MS);
 }
 
 function fromOwnPage(sender: WebContents): boolean {
@@ -313,6 +454,11 @@ if (!app.requestSingleInstanceLock()) {
     if (fromOwnPage(event.sender) && typeof action === 'string') navigate(action as NavAction);
   });
   ipcMain.handle(CHANNELS.openMailcraft, (event) => (fromOwnPage(event.sender) ? showMailcraft() : undefined));
+  ipcMain.handle(CHANNELS.getNotices, (event) => (fromOwnPage(event.sender) ? noticesFor(watcher.snapshot) : undefined));
+  ipcMain.handle(CHANNELS.openItem, (event, key: unknown) =>
+    fromOwnPage(event.sender) && typeof key === 'string' ? openItem(key) : undefined,
+  );
+  ipcMain.handle(CHANNELS.testNotification, (event) => (fromOwnPage(event.sender) ? testNotification() : undefined));
 
   void app.whenReady().then(() => {
     for (const tab of TABS) if (tab.kind === 'site') prepareSession(tab.partition);
@@ -323,6 +469,7 @@ if (!app.requestSingleInstanceLock()) {
     app.on('activate', () => {
       if (!window) createWindow();
     });
+    startWatching();
   });
 
   app.on('window-all-closed', () => {

@@ -1,0 +1,115 @@
+import { classifyMessage, type HubItem, type MailSummary } from './classify';
+
+/** Asks the running mail program one thing and gives back its answer. */
+export type Ask = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+
+/** What one look at the mailbox found. */
+export interface MailboxReading {
+  /** Website quote requests and orders whose emails are unread. */
+  items: HubItem[];
+  /** Unread messages in the inboxes, of any kind. */
+  unreadMail: number;
+}
+
+/** The mail program ran out of time searching, so its list may be short. */
+export class IncompleteReading extends Error {
+  override name = 'IncompleteReading';
+}
+
+/** The most rows asked for from one inbox in one look. */
+const LIST_LIMIT = 200;
+
+interface Inbox {
+  folder: number;
+  account: number;
+  unread: number;
+}
+
+type Json = Record<string, unknown>;
+
+const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null;
+const numbers = (value: unknown): number[] =>
+  Array.isArray(value) ? value.filter((entry): entry is number => typeof entry === 'number') : [];
+
+function inboxes(folderList: unknown): Inbox[] {
+  if (!isObject(folderList) || !Array.isArray(folderList.accounts)) {
+    throw new Error('MailCraft sent a folder list the hub cannot read');
+  }
+  const found: Inbox[] = [];
+  for (const account of folderList.accounts) {
+    if (!isObject(account) || typeof account.id !== 'number' || !Array.isArray(account.folders)) continue;
+    for (const folder of account.folders) {
+      if (isObject(folder) && folder.kind === 'inbox' && typeof folder.id === 'number') {
+        found.push({ folder: folder.id, account: account.id, unread: typeof folder.unread === 'number' ? folder.unread : 0 });
+      }
+    }
+  }
+  return found;
+}
+
+function summary(value: unknown): MailSummary | null {
+  if (!isObject(value) || typeof value.id !== 'number') return null;
+  if (typeof value.from !== 'string' || typeof value.subject !== 'string') return null;
+  return {
+    id: value.id,
+    from: value.from,
+    subject: value.subject,
+    read: value.read === true,
+    received: typeof value.received === 'string' ? value.received : undefined,
+    date: typeof value.date === 'string' ? value.date : undefined,
+  };
+}
+
+/**
+ * Looks at the mailbox through MailCraft's control port: how much mail is
+ * unread, and which unread messages are website quote requests or orders.
+ * Only reads; the owner's window, folder and selection are left as they are.
+ */
+export async function readMailbox(ask: Ask, websiteSenders: readonly string[]): Promise<MailboxReading> {
+  const found = inboxes(await ask('folder.list', {}));
+  const items = new Map<string, HubItem>();
+  const looked = new Set<number>();
+
+  const consider = (mail: MailSummary | null): void => {
+    if (!mail || looked.has(mail.id)) return;
+    looked.add(mail.id);
+    if (mail.read) return;
+    const item = classifyMessage(mail, websiteSenders);
+    if (item) items.set(item.key, item);
+  };
+
+  for (const inbox of found) {
+    for (const sender of websiteSenders) {
+      const list = await ask('mail.list', {
+        folder: inbox.folder,
+        account: inbox.account,
+        query: `is:unread from:${sender}`,
+        limit: LIST_LIMIT,
+      });
+      if (!isObject(list) || !Array.isArray(list.messages)) {
+        throw new Error('MailCraft sent a message list the hub cannot read');
+      }
+      if (typeof list.unsearched === 'number' && list.unsearched > 0) {
+        throw new IncompleteReading('MailCraft had not finished searching the inbox');
+      }
+      const rows: unknown[] = list.messages;
+      for (const row of rows) consider(summary(row));
+      // A conversation (or a folded group) is one row that stands for several messages.
+      for (const row of rows) {
+        if (!isObject(row)) continue;
+        for (const id of [...numbers(row.conversation), ...numbers(row.collapsed)]) {
+          if (!looked.has(id)) consider(summary(await ask('mail.get', { id })));
+        }
+      }
+    }
+  }
+
+  return { items: [...items.values()], unreadMail: found.reduce((sum, inbox) => sum + inbox.unread, 0) };
+}
+
+/** Shows one message in MailCraft's window, marks it read and brings MailCraft to the front. */
+export async function openMessage(ask: Ask, mailId: number): Promise<void> {
+  await ask('mail.select', { id: mailId, elsewhere: true });
+  await ask('mail.markRead', { ids: [mailId] });
+  await ask('ui.focus', {});
+}
