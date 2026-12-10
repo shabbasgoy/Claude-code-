@@ -199,7 +199,7 @@ describe('OrderFlow and the payment it is given', () => {
 });
 
 describe('OrderFlow and a payment whose amount is not sound', () => {
-  test.each([6600.5, Number.NaN, Number.POSITIVE_INFINITY, -6600])('refuses a payment of %s as a mismatch, and holds the purchase order back', async (amount) => {
+  test.each([6600.5, Number.NaN, Number.POSITIVE_INFINITY, -6600, 1e20])('refuses a payment of %s as a mismatch, and holds the purchase order back', async (amount) => {
     const books = new PracticeBooks();
     const mail = new PracticeMail();
     const payments = { find: async () => ({ id: 'pi_test_0001', reference: 'TEST-INV-0001', amount, status: 'succeeded' as const }) };

@@ -23,7 +23,7 @@ export interface WatchSnapshot {
   unreadMail: number;
 }
 
-/** A look gives up re-reading after this many tries and keeps its own mail count; the next timed look catches up. */
+/** A look gives up re-reading after this many tries and corrects the last reading's mail count itself; the next timed look catches up. */
 const MAX_READS_PER_LOOK = 3;
 
 export interface WatcherDeps {
@@ -47,8 +47,8 @@ export class MailWatcher {
   private practice: HubItem[] = [];
   private status: WatchStatus = { state: 'starting' };
   private unreadMail = 0;
-  /** How many emails have been opened from the hub; a reading taken across one of these is out of date. */
-  private opens = 0;
+  /** The emails opened from the hub since the current look began, oldest first; a reading taken across one of these is out of date. */
+  private opened: string[] = [];
   private told = '';
 
   /** Look at the mailbox now. Calls made while a look is under way share that look. */
@@ -81,7 +81,7 @@ export class MailWatcher {
     const item = this.tracker.items.find((candidate) => candidate.key === key);
     if (!item || !this.tracker.open(key)) return null;
     this.unreadMail = Math.max(0, this.unreadMail - 1);
-    this.opens += 1;
+    this.opened.push(key);
     this.tell();
     return item;
   }
@@ -89,15 +89,16 @@ export class MailWatcher {
   private async look(): Promise<void> {
     let reading: MailboxReading;
     let opensBefore: number;
+    this.opened = [];
     try {
       // An email opened while the mailbox was being read makes that reading out of date
       // (it would put the count back up), so the mailbox is read again.
       let reads = 0;
       do {
-        opensBefore = this.opens;
+        opensBefore = this.opened.length;
         reading = await this.deps.read();
         reads += 1;
-      } while (opensBefore !== this.opens && reads < MAX_READS_PER_LOOK);
+      } while (opensBefore !== this.opened.length && reads < MAX_READS_PER_LOOK);
     } catch (error) {
       this.status =
         error instanceof NotRunningError
@@ -107,9 +108,12 @@ export class MailWatcher {
       return;
     }
     const change = this.tracker.update(reading.items);
-    // If even the last reading was overtaken by an email being opened, its count is already wrong.
-    // The watcher's own count, taken down as each email was opened, stands until the next look.
-    if (opensBefore === this.opens) this.unreadMail = reading.unreadMail;
+    // If even the last reading was overtaken by an email being opened, its count is already too high
+    // by each such email it still lists as unread. Taking those off keeps the count following the
+    // mailbox (other mail may have arrived meanwhile) without putting an opened email back on it.
+    const listed = new Set(reading.items.map((item) => item.key));
+    const openedSince = this.opened.slice(opensBefore).filter((key) => listed.has(key)).length;
+    this.unreadMail = Math.max(0, reading.unreadMail - openedSince);
     this.status = { state: 'watching' };
     this.tell();
     for (const alert of alertsFor(change)) this.deps.alert(alert);

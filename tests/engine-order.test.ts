@@ -38,11 +38,38 @@ describe('checkOrder', () => {
     ['a supplier cost that is not whole cents', (o) => (o.lines[0]!.costExGst = 18.5), 'cost'],
     ['a negative delivery charge', (o) => (o.shippingIncGst = -1), 'delivery'],
     ['nothing on it', (o) => (o.lines = []), 'no items'],
-    ['a line too large to add up exactly', (o) => ((o.lines[0]!.priceIncGst = Number.MAX_SAFE_INTEGER), (o.lines[0]!.quantity = 3)), 'too large'],
-    ['a total too large to add up exactly', (o) => (o.lines = [o.lines[0]!, { ...o.lines[0]!, quantity: 1, priceIncGst: Number.MAX_SAFE_INTEGER - 10 }]), 'too large'],
-    ['a supplier total too large to add up exactly', (o) => ((o.lines[0]!.costExGst = Number.MAX_SAFE_INTEGER), (o.lines[0]!.quantity = 2)), 'too large'],
   ])('refuses an order with %s', (_what, change, word) => {
     expect(() => checkOrder(broken(change))).toThrow(word);
+  });
+
+  // In each of these every figure is sound on its own and only the sum named is too large to hold exactly.
+  const only = (line: Partial<Order['lines'][number]>, shippingIncGst = 0): Order => ({
+    ...sound(),
+    lines: [{ code: '000001', description: 'Example', quantity: 1, priceIncGst: 0, costExGst: 0, ...line }],
+    shippingIncGst,
+  });
+  test.each<[string, Order]>([
+    ['a price times its quantity', only({ priceIncGst: 10_000_000_000, quantity: 10_000_000 })],
+    ['a supplier cost times its quantity', only({ costExGst: 10_000_000_000, quantity: 10_000_000 })],
+    ['a supplier cost once GST is added', only({ costExGst: 8_500_000_000_000_000 })],
+    ['the prices once delivery is added', only({ priceIncGst: 1 }, Number.MAX_SAFE_INTEGER)],
+  ])('refuses an order when %s is too large to add up exactly', (_what, order) => {
+    expect(() => checkOrder(order)).toThrow('too large to add up exactly');
+  });
+
+  test('refuses lines that are each sound but too large together', () => {
+    const order = only({ priceIncGst: Number.MAX_SAFE_INTEGER - 10 });
+    order.lines.push({ ...order.lines[0]!, priceIncGst: 100 });
+    expect(() => checkOrder(order)).toThrow('too large to add up exactly');
+  });
+
+  test('accepts the largest amounts that still add up exactly, and not one cent more', () => {
+    // 8,188,362,958,855,446 cents plus its GST is exactly the largest number that can be held exactly.
+    expect(() => checkOrder(only({ costExGst: 8_188_362_958_855_446 }))).not.toThrow();
+    expect(() => checkOrder(only({ costExGst: 8_188_362_958_855_447 }))).toThrow('too large to add up exactly');
+    expect(() => checkOrder(only({ priceIncGst: Number.MAX_SAFE_INTEGER }))).not.toThrow();
+    expect(() => checkOrder(only({ priceIncGst: Number.MAX_SAFE_INTEGER - 1 }, 1))).not.toThrow();
+    expect(() => checkOrder(only({ priceIncGst: Number.MAX_SAFE_INTEGER }, 1))).toThrow('too large to add up exactly');
   });
 });
 

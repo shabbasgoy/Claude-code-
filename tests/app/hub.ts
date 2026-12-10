@@ -8,7 +8,7 @@
  * and the "Leave this page?" question (answered by the test).
  */
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -193,6 +193,12 @@ export class Hub {
     return this.app.evaluate(() => (globalThis as unknown as TestGlobals).__asked.splice(0));
   }
 
+  /** Every question the hub has asked since it started, read from a file so it can still be told after the hub has quit. */
+  async askedInAll(): Promise<string[]> {
+    const text = await readFile(path.join(this.folder, 'asked.log'), 'utf8').catch(() => '');
+    return text.split('\n').filter(Boolean);
+  }
+
   /** How the next "Leave …?" questions are answered: STAY or LEAVE. */
   async answer(choice: number): Promise<void> {
     await this.app.evaluate((_electron, value) => {
@@ -358,8 +364,10 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
   const app = await _electron.launch({ executablePath: ELECTRON, args, env });
   const hub = new Hub(app, fake, folder, args, env);
   const partitions = [...new Set(TABS.flatMap((tab) => (tab.kind === 'site' ? [tab.partition] : [])))];
-  await app.evaluate(async ({ app: electronApp, dialog, session, shell }, sitePartitions) => {
+  const setup = { sitePartitions: partitions, askedLog: path.join(folder, 'asked.log') };
+  await app.evaluate(async ({ app: electronApp, dialog, session, shell }, { sitePartitions, askedLog }) => {
     await electronApp.whenReady();
+    const files = process.getBuiltinModule('node:fs');
     const globals = globalThis as unknown as TestGlobals;
     globals.__opened = [];
     globals.__asked = [];
@@ -371,7 +379,9 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
       return Promise.resolve();
     };
     dialog.showMessageBoxSync = ((...given: unknown[]) => {
-      globals.__asked.push((given[given.length - 1] as { message: string }).message);
+      const { message } = given[given.length - 1] as { message: string };
+      globals.__asked.push(message);
+      files.appendFileSync(askedLog, `${message}\n`);
       return globals.__answer;
     }) as typeof dialog.showMessageBoxSync;
     for (const partition of sitePartitions) {
@@ -384,6 +394,6 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
         return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } });
       });
     }
-  }, partitions);
+  }, setup);
   return hub;
 }

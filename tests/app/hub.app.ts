@@ -45,6 +45,25 @@ afterEach(async () => {
 const where = (page: Page): Promise<string | null> => page.locator('#where').textContent();
 const titles = async (): Promise<string[]> => (await hub.waiting()).map((row) => `${row.title} | ${row.detail}`);
 
+/**
+ * Keeps a page's own code busy for the time given, so that it can answer nothing, and comes back only
+ * once the page has stopped answering. (Starting the loop from a timer is not enough: the hub can be
+ * asked to quit before the timer has fired, and the page is then not busy at all.)
+ */
+async function keepBusy(page: Page, forMs: number): Promise<void> {
+  void page
+    .evaluate((ms) => {
+      const until = Date.now() + ms;
+      while (Date.now() < until) {
+        // Busy.
+      }
+    }, forMs)
+    .catch(() => undefined);
+  const answersWithin = (ms: number): Promise<boolean> =>
+    Promise.race([page.evaluate(() => true).catch(() => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))]);
+  await eventually(async () => expect(await answersWithin(250)).toBe(false), 5000, 0);
+}
+
 /** Makes a made-up site page object to being closed, as a page with a half-typed form does. */
 async function leaveUnsaved(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -776,19 +795,60 @@ describe('closing and quitting', () => {
     expect(await hub.quit()).toBe(true);
   });
 
-  test('a tab left behind with unsaved changes is asked about by name when another tab is on show', async () => {
+  test('Stay keeps every tab and pop-up exactly as it was, even when the unsaved changes are in a tab out of sight', async () => {
     await start();
-    const website = await hub.openTab('website');
-    await leaveUnsaved(website);
-    await hub.openTab('dashboard');
+    const dashboard = await hub.dashboard();
+    const admin = await hub.openTab('admin');
+    await leaveUnsaved(admin);
+    // The tab on show holds something half-written that its page does not guard, and has a pop-up open.
+    const xero = await hub.openTab('xero');
+    await xero.locator('#notes').click();
+    await xero.keyboard.type('a reply in progress');
+    await xero.evaluate(() => {
+      window.open('https://go.xero.com/report', '_blank');
+    });
+    await eventually(async () => expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 1 }));
+    const popup = await hub.page((url) => url === 'https://go.xero.com/report');
     await hub.answer(STAY);
 
     expect(await hub.quit(3000)).toBe(false);
+    expect(await hub.asked()).toEqual(['Leave Admin?']);
+    // Nothing was closed to find that out.
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 1 });
+    expect([dashboard.isClosed(), admin.isClosed(), xero.isClosed(), popup.isClosed()]).toEqual([false, false, false, false]);
+    expect(await xero.evaluate(() => (document.getElementById('notes') as HTMLTextAreaElement).value)).toBe('a reply in progress');
+    expect(await admin.evaluate(() => (document.getElementById('notes') as HTMLTextAreaElement).value)).toBe('half-typed');
+    const chrome = await hub.chrome();
+    expect(await chrome.locator('.tab[aria-selected="true"]').getAttribute('data-id')).toBe('xero');
+    // The Mail page was never made afresh, so MailCraft was not brought forward over the owner's work.
+    expect(hub.fake.callsTo('ui.focus')).toEqual([]);
+  });
+
+  test('the owner is asked once about each page with unsaved changes, and not again while it closes', async () => {
+    await start();
+    const admin = await hub.openTab('admin');
+    await leaveUnsaved(admin);
+    const xero = await hub.openTab('xero');
+    await leaveUnsaved(xero);
+    await hub.answer(LEAVE);
+
+    expect(await hub.quit()).toBe(true);
+    // The tab on show is asked about first, then the other.
+    expect(await hub.askedInAll()).toEqual(['Leave Xero?', 'Leave Admin?']);
+  });
+
+  test('a page that is busy for a moment when the hub quits is still asked about, not closed', async () => {
+    await start();
+    const website = await hub.openTab('website');
+    await leaveUnsaved(website);
+    // For three seconds the page can answer nothing.
+    await keepBusy(website, 3000);
+    await hub.answer(STAY);
+
+    expect(await hub.quit(5000)).toBe(false);
     expect(await hub.asked()).toEqual(['Leave Website?']);
-    // The Dashboard was on show, so it was asked first and has closed; it comes back by itself.
-    const dashboard = await hub.dashboard();
-    await eventually(async () => expect(await dashboard.locator('#run-practice').isVisible()).toBe(true));
-    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
+    expect(website.isClosed()).toBe(false);
+    expect(await website.locator('#notes').inputValue()).toBe('half-typed');
   });
 
   test.skipIf(process.platform === 'darwin')('the close button asks too, and Stay keeps the window open', async () => {
@@ -834,18 +894,39 @@ describe('closing and quitting', () => {
     expect(await popup.locator('#notes').inputValue()).toBe('half-typed');
   });
 
-  test('a page that never answers is closed anyway, so it cannot keep the hub open', async () => {
+  test('a page that is stuck is asked about, not closed behind the owner’s back; it cannot keep the hub open either', async () => {
     await start();
     const website = await hub.openTab('website');
     await website.locator('#notes').click();
     await website.keyboard.type('x');
-    await website.evaluate(() => {
-      window.addEventListener('beforeunload', () => {
-        for (;;) {
-          // A page stuck in its own code: it neither agrees nor objects.
-        }
-      });
+    // Stuck in its own code: it neither agrees nor objects.
+    await keepBusy(website, 120_000);
+    await hub.answer(STAY);
+    expect(await hub.quit(1000)).toBe(false);
+    // The hub waits five seconds for the page's answer before it asks the owner instead.
+    await eventually(async () => expect(await hub.asked()).toEqual(['Website is not answering.']), 12_000);
+    expect(hub.hasQuit).toBe(false);
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
+
+    await hub.answer(LEAVE);
+    expect(await hub.quit(15_000)).toBe(true);
+  });
+
+  test.skipIf(process.platform === 'darwin')('the close button asks about a pop-up window with unsaved changes too', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      window.open('https://go.xero.com/new-invoice', '_blank');
     });
-    expect(await hub.quit(12_000)).toBe(true);
+    const popup = await hub.page((url) => url === 'https://go.xero.com/new-invoice');
+    popup.on('dialog', () => undefined);
+    await leaveUnsaved(popup);
+    await hub.answer(STAY);
+
+    await hub.pressClose();
+    await eventually(async () => expect(await hub.asked()).toEqual(['Leave this page?']));
+    expect(hub.hasQuit).toBe(false);
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 1 });
+    expect(await popup.locator('#notes').inputValue()).toBe('half-typed');
   });
 });

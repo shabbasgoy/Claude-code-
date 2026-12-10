@@ -262,6 +262,98 @@ describe('MailWatcher when items keep being opened while the mailbox is being re
     expect(watcher.snapshot.unreadMail).toBe(2);
     expect(watcher.snapshot.items).toEqual([]);
   });
+
+  test('still counts other mail that arrived meanwhile', async () => {
+    const answers: Array<(reading: MailboxReading) => void> = [];
+    const watcher = new MailWatcher({
+      read: () => new Promise<MailboxReading>((resolve) => answers.push(resolve)),
+      alert: () => undefined,
+      changed: () => undefined,
+    });
+    const settle = async (reading: MailboxReading): Promise<void> => {
+      answers.shift()?.(reading);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    const first = watcher.check();
+    await settle({ items: [quote(1), quote(2), quote(3)], unreadMail: 5 });
+    await first;
+
+    // Three emails are opened, one during each reading, while two ordinary emails arrive.
+    const second = watcher.check();
+    expect(watcher.open('mail:1')).not.toBeNull();
+    await settle({ items: [quote(1), quote(2), quote(3)], unreadMail: 5 });
+    expect(watcher.open('mail:2')).not.toBeNull();
+    await settle({ items: [quote(2), quote(3)], unreadMail: 5 }); // one read, one arrived
+    expect(watcher.open('mail:3')).not.toBeNull();
+    await settle({ items: [quote(3)], unreadMail: 5 }); // another read, another arrived; the third still counted
+    await second;
+
+    // Five when the last reading was taken, less the one email opened since that the reading still counted.
+    expect(watcher.snapshot.unreadMail).toBe(4);
+    expect(watcher.snapshot.items).toEqual([]);
+  });
+
+  test('does not take an opened email off twice when the last reading had already left it out', async () => {
+    const answers: Array<(reading: MailboxReading) => void> = [];
+    const watcher = new MailWatcher({
+      read: () => new Promise<MailboxReading>((resolve) => answers.push(resolve)),
+      alert: () => undefined,
+      changed: () => undefined,
+    });
+    const settle = async (reading: MailboxReading): Promise<void> => {
+      answers.shift()?.(reading);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+
+    const first = watcher.check();
+    await settle({ items: [quote(1), quote(2), quote(3)], unreadMail: 5 });
+    await first;
+
+    const second = watcher.check();
+    expect(watcher.open('mail:1')).not.toBeNull();
+    await settle({ items: [quote(1), quote(2), quote(3)], unreadMail: 5 });
+    expect(watcher.open('mail:2')).not.toBeNull();
+    await settle({ items: [quote(2), quote(3)], unreadMail: 4 });
+    // The third is opened during the last reading, but the mailbox had marked it read before it answered.
+    expect(watcher.open('mail:3')).not.toBeNull();
+    await settle({ items: [], unreadMail: 2 });
+    await second;
+
+    expect(watcher.snapshot.unreadMail).toBe(2);
+  });
+
+  test('does not count down for ever when every look is overtaken', async () => {
+    const answers: Array<(reading: MailboxReading) => void> = [];
+    const watcher = new MailWatcher({
+      read: () => new Promise<MailboxReading>((resolve) => answers.push(resolve)),
+      alert: () => undefined,
+      changed: () => undefined,
+    });
+    const settle = async (reading: MailboxReading): Promise<void> => {
+      answers.shift()?.(reading);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const items = [1, 2, 3, 4, 5, 6].map(quote);
+
+    const first = watcher.check();
+    await settle({ items, unreadMail: 9 });
+    await first;
+
+    // Two looks in a row, each overtaken three times, with one ordinary email arriving per reading:
+    // the mailbox holds nine unread emails throughout.
+    for (const look of [0, 1]) {
+      const check = watcher.check();
+      for (const read of [0, 1, 2]) {
+        const opening = look * 3 + read + 1;
+        expect(watcher.open(`mail:${opening}`)).not.toBeNull();
+        await settle({ items: items.slice(opening - 1), unreadMail: 9 });
+      }
+      await check;
+      // Nine when read, less the one just opened that the reading still counted.
+      expect(watcher.snapshot.unreadMail).toBe(8);
+    }
+  });
 });
 
 describe('needsMailcraftStarted', () => {

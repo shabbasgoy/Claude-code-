@@ -39,10 +39,10 @@ export async function runTestOrder(order: Order = PRACTICE_ORDER): Promise<TestO
   const done = (where: string, title: string, detail: string): void => {
     steps.push({ title, detail, where, ok: true });
   };
-  /** Records a rule: it holds when the attempt to break it was refused. */
-  const check = async (title: string, held: string, attempt: () => Promise<unknown>, proof: () => boolean = () => true): Promise<void> => {
+  /** Records a rule: it holds when the attempt to break it was refused, and the proof (given what the hub said) agrees. */
+  const check = async (title: string, held: string, attempt: () => Promise<unknown>, proof: (refusal: string) => boolean = () => true): Promise<void> => {
     const refusal = await refusalOf(attempt);
-    const ok = refusal !== null && proof();
+    const ok = refusal !== null && proof(refusal);
     steps.push({ title, detail: ok ? `${held} The hub said: “${refusal}”` : 'This rule did NOT hold. Do not rely on the hub until it is fixed.', where: 'Hub', ok, check: true });
   };
 
@@ -68,7 +68,13 @@ export async function runTestOrder(order: Order = PRACTICE_ORDER): Promise<TestO
 
     const wrong = wrongPaymentFor(invoice.total);
     payments.receive(invoice.number, wrong.amount);
-    await check('A payment for the wrong amount is not accepted', `A payment that was ${wrong.described} arrived, and was not counted as paying the invoice.`, () => flow.confirmPayment());
+    // The refusal must be about this payment's amount: being refused because no payment was seen at all proves nothing.
+    await check(
+      'A payment for the wrong amount is not accepted',
+      `A payment that was ${wrong.described} arrived, and was not counted as paying the invoice.`,
+      () => flow.confirmPayment(),
+      (refusal) => refusal.includes(formatAud(wrong.amount)),
+    );
 
     payments.receive(invoice.number, invoice.total);
     const payment = await flow.confirmPayment();
@@ -169,11 +175,13 @@ export function pricesKeptApart(
   const websiteLines = order.lines.map((line) => figures(line.quantity, line.priceIncGst));
   if (order.shippingIncGst > 0) websiteLines.push(figures(1, order.shippingIncGst));
   const websiteTotal = websiteLines.reduce((total, line) => total + line.amount, 0);
+  const websiteGst = gstInside(websiteTotal);
   for (const document of [quote, invoice]) {
     if (!sameFigures(document.lines, websiteLines)) problems.push(`The ${document.type} is not priced line for line from the website’s prices.`);
-    if (document.total !== websiteTotal || document.gst !== gstInside(websiteTotal)) {
+    if (document.total !== websiteTotal || document.gst !== websiteGst || document.subtotalExGst !== websiteTotal - websiteGst) {
       problems.push(`The ${document.type}’s total is not the website’s prices added up.`);
     }
+    if (!document.pricesIncludeGst) problems.push(`The ${document.type} does not say that its prices include GST, as the website’s prices do.`);
   }
 
   const supplierLines = order.lines.map((line) => figures(line.quantity, line.costExGst));
@@ -183,6 +191,7 @@ export function pricesKeptApart(
   if (purchaseOrder.subtotalExGst !== supplierSubtotal || purchaseOrder.gst !== supplierGst || purchaseOrder.total !== supplierSubtotal + supplierGst) {
     problems.push('The purchase order’s total is not the supplier’s prices plus GST.');
   }
+  if (purchaseOrder.pricesIncludeGst) problems.push('The purchase order says its prices include GST; the supplier’s prices do not.');
 
   const inCustomerEmail = foreignFigures(toCustomer.body, invoice);
   if (inCustomerEmail.length > 0) problems.push(`The customer’s email quotes ${inCustomerEmail.join(', ')}, which is not on the invoice.`);

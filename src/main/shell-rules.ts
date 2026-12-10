@@ -120,6 +120,84 @@ export function leaveQuestion(tab?: string) {
 }
 
 /**
+ * What to ask when a page that is about to be closed gives no answer at all
+ * (it is stuck, or still busy). Closing it without asking could throw away
+ * something half-typed, so the owner decides.
+ */
+export function stuckQuestion(tab?: string) {
+  return {
+    type: 'question' as const,
+    buttons: ['Close it anyway', 'Stay'],
+    defaultId: 1,
+    cancelId: 1,
+    message: tab ? `${tab} is not answering.` : 'This page is not answering.',
+    detail: 'Anything typed into it that has not been saved will be lost if it is closed.',
+  };
+}
+
+/**
+ * Run inside a page, this says whether the page would object to being closed, without closing it:
+ * it shows the page a made-up "about to close" event and reports whether the page asked to be kept.
+ * A page that cannot be shown the event is taken to have nothing unsaved.
+ */
+export const UNSAVED_CHANGES_PROBE = `(() => {
+  try {
+    const event = document.createEvent('BeforeUnloadEvent');
+    event.initEvent('beforeunload', false, true);
+    window.dispatchEvent(event);
+    return event.defaultPrevented || (typeof event.returnValue === 'string' && event.returnValue !== '');
+  } catch {
+    return false;
+  }
+})()`;
+
+/** What a page said when asked whether it may be closed. */
+export type PageAnswer = 'agrees' | 'objects' | 'silent';
+
+/**
+ * Turns a page's own answer ("I have unsaved changes": true or false) into
+ * what the hub does about it, giving up after `withinMs`. A page that cannot
+ * be asked at all (it has already gone) has nothing to lose, so it agrees.
+ */
+export function answerWithin(hasUnsavedChanges: Promise<boolean>, withinMs: number): Promise<PageAnswer> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve('silent'), withinMs);
+    hasUnsavedChanges.then(
+      (unsaved) => {
+        clearTimeout(timer);
+        resolve(unsaved ? 'objects' : 'agrees');
+      },
+      () => {
+        clearTimeout(timer);
+        resolve('agrees');
+      },
+    );
+  });
+}
+
+/**
+ * Finds out whether every open page may be closed, before any of them is.
+ * All pages are asked at once; the owner is then asked about each page that
+ * objects or says nothing, in the order given. The first "Stay" ends it with
+ * nothing closed. `answeredFor` lists the pages the owner agreed to lose.
+ */
+export async function agreeToClose<Page>(
+  pages: readonly Page[],
+  probe: (page: Page) => Promise<PageAnswer>,
+  mayLeave: (page: Page, answer: 'objects' | 'silent') => boolean,
+): Promise<{ agreed: true; answeredFor: Page[] } | { agreed: false }> {
+  const answers = await Promise.all(pages.map((page) => probe(page).catch((): PageAnswer => 'agrees')));
+  const answeredFor: Page[] = [];
+  for (const [index, page] of pages.entries()) {
+    const answer = answers[index];
+    if (answer !== 'objects' && answer !== 'silent') continue;
+    if (!mayLeave(page, answer)) return { agreed: false };
+    answeredFor.push(page);
+  }
+  return { agreed: true, answeredFor };
+}
+
+/**
  * What closing the hub's window, or quitting, has to do first. A real close
  * takes every tab with it, so each open page is asked before anything goes;
  * once none is left open there is nothing more to ask.
