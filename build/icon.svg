@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a2e36"/>
+      <stop offset="1" stop-color="#14161a"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS icon grid: an 824 px tile centred on a 1024 px canvas -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <!-- A hub: five places joined to one centre -->
+  <g stroke="#f2f1ec" stroke-width="30" stroke-linecap="round" opacity="0.92">
+    <line x1="512" y1="512" x2="512" y2="262"/>
+    <line x1="512" y1="512" x2="750" y2="435"/>
+    <line x1="512" y1="512" x2="659" y2="714"/>
+    <line x1="512" y1="512" x2="365" y2="714"/>
+    <line x1="512" y1="512" x2="274" y2="435"/>
+  </g>
+  <g fill="#f2f1ec">
+    <circle cx="512" cy="262" r="56"/>
+    <circle cx="750" cy="435" r="56"/>
+    <circle cx="659" cy="714" r="56"/>
+    <circle cx="365" cy="714" r="56"/>
+    <circle cx="274" cy="435" r="56"/>
+  </g>
+  <circle cx="512" cy="512" r="112" fill="#f99c00"/>
+  <circle cx="512" cy="512" r="112" fill="none" stroke="#14161a" stroke-width="18"/>
+</svg>

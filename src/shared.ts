@@ -1,5 +1,7 @@
 /** Shapes passed between the main process and the program's own pages. */
 
+export const APP_NAME = 'Slingin Equipment HUB';
+
 export interface TabInfo {
   id: string;
   label: string;

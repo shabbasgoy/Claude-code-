@@ -20,3 +20,5 @@ await build({
 for (const file of ['chrome.html', 'dashboard.html', 'mail.html', 'base.css', 'chrome.css', 'pages.css']) {
   await cp(`src/renderer/${file}`, `dist/${file}`);
 }
+// Shown in the Dock when the program is run with `npm start`; the installed app gets its icon from build/.
+await cp('build/icon.png', 'dist/icon.png');

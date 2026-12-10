@@ -1,4 +1,4 @@
-# Slingin Hub: design
+# Slingin Equipment HUB: design
 
 Date: 2026-12-10
 Status: shell built; engine and dashboard not started; open items in section 10 unanswered
@@ -15,7 +15,7 @@ across five places (the website, the website admin, the mailbox, Xero and
 Stripe) and re-types each order by hand: once into a Xero invoice for the
 customer and once into a Xero purchase order for the supplier.
 
-Slingin Hub is one desktop program that:
+Slingin Equipment HUB ("the hub" below) is one desktop program that:
 
 1. puts the website, the website admin, Xero and Stripe in tabs in one window,
    with MailCraft (the owner's mail program) one click away;
@@ -436,8 +436,8 @@ free of window code is what makes that possible.
 
 For the owner (none of these block planning the engine):
 
-1. Windows or Mac laptop. The program is the same; the installer and the
-   credential store differ.
+1. Answered: the laptop is a Mac. The program is built and packaged for
+   macOS; keys and tokens will go in the macOS Keychain.
 2. How Stripe payments reach Xero today: whether Stripe is connected to Xero
    (a pay-online button on invoices, a Stripe feed) or payments are entered by
    hand. Until this is answered the hub does not record payments in Xero

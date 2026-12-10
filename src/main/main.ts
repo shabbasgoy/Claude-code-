@@ -13,7 +13,7 @@ import {
   type MenuItemConstructorOptions,
   type WebContents,
 } from 'electron';
-import { CHANNELS, type HubState, type MailcraftStatus, type NavAction } from '../shared';
+import { APP_NAME, CHANNELS, type HubState, type MailcraftStatus, type NavAction } from '../shared';
 import { errorPageUrl } from './error-page';
 import {
   DEFAULT_CONTROL_PORT,
@@ -25,6 +25,7 @@ import {
 import { decideNavigation, decidePopup, type ServiceHosts } from './navigation';
 import { singleFlight } from './single-flight';
 import { TABS, layout, tabById, type SiteTab, type Tab } from './tabs';
+import { plainUserAgent } from './user-agent';
 
 const CHROME_HEIGHT = 48;
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -35,11 +36,6 @@ const pages = new Map<string, WebContentsView>();
 /** The program's own pages; only these may send it commands. */
 const trusted = new Set<WebContents>();
 let activeId = TABS[0]!.id;
-
-// Some sites turn away browsers that announce themselves as an embedded app.
-function plainUserAgent(ua: string): string {
-  return ua.replace(/\s(Electron|slingin-hub)\/\S+/gi, '');
-}
 
 function openOutside(url: string): void {
   try {
@@ -278,7 +274,7 @@ function createWindow(): void {
     height: 920,
     minWidth: 900,
     minHeight: 600,
-    title: 'Slingin Hub',
+    title: APP_NAME,
     backgroundColor: '#14161a',
   });
   chrome = new WebContentsView({
@@ -303,7 +299,7 @@ function createWindow(): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.setName('Slingin Hub');
+  app.setName(APP_NAME);
   app.on('second-instance', () => {
     if (window?.isMinimized()) window.restore();
     window?.focus();
@@ -320,6 +316,8 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(() => {
     for (const tab of TABS) if (tab.kind === 'site') prepareSession(tab.partition);
+    // An installed app carries its own icon; run from source, the Dock would show Electron's.
+    if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(path.join(__dirname, 'icon.png'));
     buildMenu();
     createWindow();
     app.on('activate', () => {

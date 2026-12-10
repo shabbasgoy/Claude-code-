@@ -1,5 +1,6 @@
 {
-  "name": "slingin-hub",
+  "name": "slingin-equipment-hub",
+  "productName": "Slingin Equipment HUB",
   "version": "0.1.0",
   "description": "One window for the Slingin website, admin, Xero, Stripe and MailCraft",
   "private": true,
@@ -12,17 +13,21 @@
     "package": "npm run build && electron-builder"
   },
   "build": {
-    "appId": "au.com.slingin.hub",
-    "productName": "Slingin Hub",
+    "appId": "au.com.slingin.equipmenthub",
+    "productName": "Slingin Equipment HUB",
     "files": [
       "dist/**",
       "package.json"
     ],
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "mac": {
-      "target": "dmg"
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.business"
     },
     "win": {
       "target": "nsis"
