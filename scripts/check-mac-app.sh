@@ -81,13 +81,14 @@ echo "Gatekeeper says: $(spctl --assess --type execute -vv "$APP" 2>&1 | tr '\n'
 # each question it asks to its log. An app that is still there and had asked one is waiting for an
 # answer nobody is here to give: the question is shown as a warning and the app is ended. One that
 # is still there and had asked nothing would not quit for no reason it gave, and that fails the check.
-#    stop_app <label> <its log>
+#    stop_app <label> <its log> [seconds to allow, 20 unless said]
 stop_app() {
   local label="$1"
   local log="$2"
+  local allowed="${3:-20}"
   local waited=0
   kill "$PID" 2>/dev/null || true
-  while kill -0 "$PID" 2>/dev/null && [ "$waited" -lt 20 ]; do
+  while kill -0 "$PID" 2>/dev/null && [ "$waited" -lt "$allowed" ]; do
     sleep 1
     waited=$((waited + 1))
   done
@@ -95,9 +96,9 @@ stop_app() {
     kill -9 "$PID" 2>/dev/null || true
     wait "$PID" 2>/dev/null || true
     PID=""
-    grep -aq "asked:" "$log" || fail "the app ($label) did not quit within 20 seconds of being asked to, and had asked nothing"
-    echo "::warning title=Mac install file::the app ($label) did not quit within 20 seconds of being asked to: it was waiting for an answer"
-    echo "Asked to quit ($label), it was still running 20 seconds later, waiting for an answer to:"
+    grep -aq "asked:" "$log" || fail "the app ($label) did not quit within $allowed seconds of being asked to, and had asked nothing"
+    echo "::warning title=Mac install file::the app ($label) did not quit within $allowed seconds of being asked to: it was waiting for an answer"
+    echo "Asked to quit ($label), it was still running $allowed seconds later, waiting for an answer to:"
     grep -a "asked:" "$log" | sed 's/^/  /'
     return 0
   fi
@@ -109,12 +110,13 @@ stop_app() {
 # 3. Start it, and look inside its window for the names on the tab strip and the programs listed
 #    on the Dashboard. Both are drawn by the app's own scripts, so a blank window does not pass.
 #    With "use" it is then put through its paces as well: the test order, the waiting list, every tab.
-#    start_and_look <label> <seconds to wait> <use|look> <how to start it...>
+#    start_and_look <label> <seconds to wait> <seconds to quit> <use|look> <how to start it...>
 start_and_look() {
   local label="$1"
   local limit="$2"
-  local then="$3"
-  shift 3
+  local quit_limit="$3"
+  local then="$4"
+  shift 4
   local profile="$WORK/profile-$label"
   local port=$((9300 + RANDOM % 500))
   local log="$WORK/$label.log"
@@ -138,7 +140,7 @@ start_and_look() {
           fail "the app started ($label) but did not do what was asked of it: $(echo "$used" | grep -v '^STOPPED' | tail -1)"
         fi
       fi
-      stop_app "$label" "$log"
+      stop_app "$label" "$log" "$quit_limit"
       return 0
     fi
     if ! kill -0 "$PID" 2>/dev/null; then
@@ -154,17 +156,19 @@ start_and_look() {
 
 HOST="$(uname -m)"
 if [ "$HOST" = "arm64" ]; then
-  start_and_look "apple-silicon" 60 use arch -arm64
+  start_and_look "apple-silicon" 60 20 use arch -arm64
   # The Intel part can be run on an Apple silicon Mac that has Rosetta. That first start took
   # over a minute on GitHub's Macs (the Apple silicon part took three seconds), so it is given
-  # longer. How it starts on a real Intel Mac is checked separately, on one.
+  # longer, to start and to quit: it is asked to quit while Rosetta is still translating every site's
+  # page as it opens for the first time. How it starts and quits on a real Intel Mac is checked
+  # separately, on one, with the ordinary limits.
   if arch -x86_64 /usr/bin/true 2>/dev/null; then
-    start_and_look "intel-under-rosetta" 300 look arch -x86_64
+    start_and_look "intel-under-rosetta" 300 90 look arch -x86_64
   else
     echo "Intel part not started: this Mac has no Rosetta."
   fi
 else
-  start_and_look "intel" 120 use arch -x86_64
+  start_and_look "intel" 120 20 use arch -x86_64
 fi
 
 echo "The install file is good."
