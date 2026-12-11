@@ -1388,6 +1388,38 @@ describe('closing and quitting', () => {
     expect(await hub.quit(15_000)).toBe(true);
   });
 
+  test('a frame inside a page that never answers does not hold up quitting, or have the owner asked about a page that is fine', async () => {
+    await start();
+    const website = await hub.openTab('website');
+    // Something another site put in the page (a sign-in button, a robot check) that is busy with its own sums.
+    await website.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const frame = document.createElement('iframe');
+          frame.src = 'https://checks.example/robot';
+          frame.addEventListener('load', () => resolve(), { once: true });
+          document.body.append(frame);
+        }),
+    );
+    const inner = website.frames().find((frame) => frame.url() === 'https://checks.example/robot');
+    if (!inner) throw new Error('the frame from the other site did not load');
+    void inner
+      .evaluate(() => {
+        const until = Date.now() + 120_000;
+        while (Date.now() < until) {
+          // Busy.
+        }
+      })
+      .catch(() => undefined);
+    // The page around it still answers.
+    await eventually(async () => expect(await website.evaluate(() => document.readyState)).toBe('complete'));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const gone = await hub.quit(12_000);
+    expect(await hub.askedInAll()).toEqual([]);
+    expect(gone).toBe(true);
+  });
+
   test.skipIf(process.platform === 'darwin')('the close button asks about a pop-up window with unsaved changes too', async () => {
     await start();
     const xero = await hub.openTab('xero');

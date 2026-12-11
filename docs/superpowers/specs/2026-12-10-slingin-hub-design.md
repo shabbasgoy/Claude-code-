@@ -623,7 +623,14 @@ Done so far (2026-12-10):
   cannot answer within five seconds is asked about by name ("Xero is not
   answering") instead of being closed behind the owner's back, and the
   owner's "Close it anyway" lets the quit go through, so a stuck page cannot
-  keep the hub open. Off the Mac, the window's close button asks pop-up
+  keep the hub open. Only the page itself can be "not answering". Every
+  frame inside it is asked too, because a form in a frame can hold the
+  unsaved changes, but a frame that says nothing is waited for one second
+  after the page has answered and no longer; it still has its say when the
+  page really closes. (Found on GitHub's Apple-silicon Mac: the installed
+  hub, asked to quit with Claude's sign-in page open, asked "Claude is not
+  answering" because something inside that page never replied, and nobody
+  was there to answer.) Off the Mac, the window's close button asks pop-up
   windows too.
 - The built hub is driven through 77 scenarios by `npm run test:app`, on
   Linux and on a Mac (one runs only on a Mac, two only off it): the window
@@ -690,7 +697,12 @@ Done so far (2026-12-10):
   starts MailCraft. (Five more tests in `npm run test:app` hold this check
   to its word, with made-up sites: all well, one site down, every site
   down, a first page that leads off to another site, and nothing on the
-  port.) The same file is then checked
+  port.) The app is then asked to quit the way Quit in the Dock asks, and
+  given twenty seconds. The hub notes each question it asks the owner on
+  its error output, so if it is still there the check can say why: a hub
+  waiting for an answer nobody is there to give is shown as a warning with
+  the question, and one that had asked nothing fails the build. The same
+  file is then checked
   the same way on an Intel Mac. Only when all of that has passed is it
   posted on the Releases page, once for each version number
   (`scripts/publish-mac-app.sh`). The copy that is started never came
@@ -699,8 +711,8 @@ Done so far (2026-12-10):
 - Not done on a Mac, because it needs a person at one: the first-time steps
   for a downloaded copy (macOS blocks an app with no Apple developer
   certificate until the owner allows it), notification banners and the Dock
-  badge, the Keychain question, real sign-ins, MailCraft itself, and
-  quitting from the Dock. Also not done: anything against Xero or Stripe
+  badge, the Keychain question, real sign-ins, and MailCraft itself. Also
+  not done: anything against Xero or Stripe
   themselves, which needs connections only the owner can grant.
 
 ## 9. Kept ready for later

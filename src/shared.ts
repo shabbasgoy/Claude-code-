@@ -26,6 +26,14 @@ export function badgeText(count: number): string {
   return count > 99 ? '99+' : String(Math.floor(count));
 }
 
+/**
+ * The number key that chooses a tab, by its place in the list (the first is 0). Only the first nine
+ * have one: 0 already means Actual Size.
+ */
+export function shortcutDigit(place: number): string | undefined {
+  return Number.isInteger(place) && place >= 0 && place < 9 ? String(place + 1) : undefined;
+}
+
 const NAV_ACTIONS = ['back', 'forward', 'reload', 'home', 'external'] as const;
 export type NavAction = (typeof NAV_ACTIONS)[number];
 

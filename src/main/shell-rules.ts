@@ -155,23 +155,47 @@ export const UNSAVED_CHANGES_PROBE = `(() => {
 export type PageAnswer = 'agrees' | 'objects' | 'silent';
 
 /**
- * Turns a page's own answer ("I have unsaved changes": true or false) into
- * what the hub does about it, giving up after `withinMs`. A page that cannot
- * be asked at all (it has already gone) has nothing to lose, so it agrees.
+ * Turns what a page, and the frames inside it, say ("I have unsaved changes": true or false) into
+ * what the hub does about it. Unsaved changes anywhere make the page object, and are heard at once.
+ * Only the page itself can be "not answering", once `withinMs` has passed. A frame inside it that
+ * says nothing (something another site put there, busy or unable to reply) is waited for only
+ * `innerGraceMs` after the page has answered and is then taken to have nothing unsaved; it still has
+ * its say when the page really closes. A page or frame that cannot be asked at all has already gone,
+ * and has nothing to lose.
  */
-export function answerWithin(hasUnsavedChanges: Promise<boolean>, withinMs: number): Promise<PageAnswer> {
+export function pageAnswer(
+  page: Promise<boolean>,
+  frames: readonly Promise<boolean>[],
+  limits: { withinMs: number; innerGraceMs: number },
+): Promise<PageAnswer> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve('silent'), withinMs);
-    hasUnsavedChanges.then(
-      (unsaved) => {
-        clearTimeout(timer);
-        resolve(unsaved ? 'objects' : 'agrees');
-      },
-      () => {
-        clearTimeout(timer);
-        resolve('agrees');
-      },
+    let done = false;
+    let pageAnswered = false;
+    let grace: NodeJS.Timeout | undefined;
+    const finish = (answer: PageAnswer): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(limit);
+      clearTimeout(grace);
+      resolve(answer);
+    };
+    const limit = setTimeout(() => finish(pageAnswered ? 'agrees' : 'silent'), limits.withinMs);
+    const heard = [page, ...frames].map((answer) =>
+      answer.then(
+        (unsaved) => unsaved === true,
+        () => false,
+      ),
     );
+    for (const answer of heard) {
+      void answer.then((unsaved) => {
+        if (unsaved) finish('objects');
+      });
+    }
+    void heard[0]!.then(() => {
+      pageAnswered = true;
+      if (!done) grace = setTimeout(() => finish('agrees'), limits.innerGraceMs);
+    });
+    void Promise.all(heard).then(() => finish('agrees'));
   });
 }
 

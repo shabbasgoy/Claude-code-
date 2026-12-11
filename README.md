@@ -21,7 +21,9 @@ Xero, Stripe and Claude as tabs, with MailCraft one click away.
   Every open tab and window is asked before any of them is closed, so
   choosing **Stay** leaves all of them exactly as they were. A page that is
   too busy to answer within five seconds is asked about by name ("Xero is not
-  answering").
+  answering"). Only the page itself can be "not answering": something another
+  site has put inside it (a sign-in button, a robot check) that says nothing
+  does not hold up Quit.
 - If a page cannot be loaded, the tab says so with a **Try again** link.
   Reload tries the same address again, and Back returns to the page you were
   on before.

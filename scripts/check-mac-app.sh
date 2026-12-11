@@ -77,9 +77,10 @@ case "$ARCHS" in *x86_64*) ;; *) fail "the app has no Intel part (found: $ARCHS)
 # "rejected", which is why the install steps include "Open Anyway". Shown for the record only.
 echo "Gatekeeper says: $(spctl --assess --type execute -vv "$APP" 2>&1 | tr '\n' ' ' || true)"
 
-# Asks the app to quit, the way Quit in the Dock does, and gives it a while to go. An app that is
-# still there is waiting for an answer to a question, and nobody is here to give one; the hub
-# writes each question it asks to its log, so the question is shown and the app is then ended.
+# Asks the app to quit, the way Quit in the Dock does, and gives it a while to go. The hub writes
+# each question it asks to its log. An app that is still there and had asked one is waiting for an
+# answer nobody is here to give: the question is shown as a warning and the app is ended. One that
+# is still there and had asked nothing would not quit for no reason it gave, and that fails the check.
 #    stop_app <label> <its log>
 stop_app() {
   local label="$1"
@@ -91,13 +92,16 @@ stop_app() {
     waited=$((waited + 1))
   done
   if kill -0 "$PID" 2>/dev/null; then
-    echo "::warning title=Mac install file::the app ($label) did not quit within 20 seconds of being asked to"
-    echo "Asked to quit ($label), it was still running 20 seconds later. Before quitting it asked:"
-    grep -a "asked:" "$log" | sed 's/^/  /' || echo "  (nothing that it wrote down)"
     kill -9 "$PID" 2>/dev/null || true
-  else
-    echo "Asked to quit ($label), it quit within $waited seconds."
+    wait "$PID" 2>/dev/null || true
+    PID=""
+    grep -aq "asked:" "$log" || fail "the app ($label) did not quit within 20 seconds of being asked to, and had asked nothing"
+    echo "::warning title=Mac install file::the app ($label) did not quit within 20 seconds of being asked to: it was waiting for an answer"
+    echo "Asked to quit ($label), it was still running 20 seconds later, waiting for an answer to:"
+    grep -a "asked:" "$log" | sed 's/^/  /'
+    return 0
   fi
+  echo "Asked to quit ($label), it quit within $waited seconds."
   wait "$PID" 2>/dev/null || true
   PID=""
 }

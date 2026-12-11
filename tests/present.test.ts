@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest';
 import type { HubItem } from '../src/main/notify/classify';
 import { badgesFor, noticesFor } from '../src/main/notify/present';
 import type { WatchSnapshot } from '../src/main/notify/watcher';
-import { badgeText, isNavAction } from '../src/shared';
+import { badgeText, isNavAction, shortcutDigit } from '../src/shared';
 
 const quote: HubItem = {
   key: 'mail:41',
@@ -59,6 +59,22 @@ describe('isNavAction', () => {
       expect(isNavAction(action)).toBe(false);
     },
   );
+});
+
+describe('shortcutDigit', () => {
+  test('the first tab is chosen with 1', () => {
+    expect(shortcutDigit(0)).toBe('1');
+  });
+  test('the ninth tab is chosen with 9', () => {
+    expect(shortcutDigit(8)).toBe('9');
+  });
+  test('a tenth tab has no shortcut, because 0 already means Actual Size', () => {
+    expect(shortcutDigit(9)).toBeUndefined();
+    expect(shortcutDigit(10)).toBeUndefined();
+  });
+  test.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])('%s is not a place in the list, so it has none', (place) => {
+    expect(shortcutDigit(place)).toBeUndefined();
+  });
 });
 
 const payment: HubItem = {

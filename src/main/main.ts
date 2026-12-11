@@ -15,6 +15,7 @@ import {
   shell,
   type MenuItemConstructorOptions,
   type WebContents,
+  type WebFrameMain,
 } from 'electron';
 import {
   APP_NAME,
@@ -52,13 +53,13 @@ import {
   PageBallot,
   UNSAVED_CHANGES_PROBE,
   agreeToClose,
-  answerWithin,
   closeAction,
   closingOrder,
   closingStep,
   leaveQuestion,
   mayOpenPopup,
   openGate,
+  pageAnswer,
   popupWindowOptions,
   shortcutsReachHub,
   siteMayUse,
@@ -104,6 +105,8 @@ const answeredFor = new Set<WebContents>();
 const unanswered = new Map<WebContents, NodeJS.Timeout>();
 /** How long a page has to say whether it may be closed. After that the owner is asked instead, so a stuck page cannot keep the hub open. */
 const PAGE_ANSWER_MS = 5000;
+/** How much longer a frame inside a page has, once the page itself has answered. One that can answer does so at once. */
+const FRAME_ANSWER_MS = 1000;
 /** The address a tab was trying to reach when it last failed to load, by tab id. */
 const failedAddress = new Map<string, string>();
 /** A page may hand at most this many addresses to the normal browser in ten seconds. */
@@ -171,16 +174,16 @@ function heardFrom(contents: WebContents): void {
 
 /**
  * Asks a page, without closing it, whether it would object to being closed. Every frame in the page
- * is asked, since a form inside a frame can hold the unsaved changes.
+ * is asked, since a form inside a frame can hold the unsaved changes; but a frame that says nothing
+ * does not make the page one that "is not answering".
  */
 function wouldObject(contents: WebContents): Promise<PageAnswer> {
   // A page that has stopped working has nothing left to lose, and would never answer.
   if (contents.isDestroyed() || contents.isCrashed()) return Promise.resolve('agrees');
-  const frames = contents.mainFrame.framesInSubtree;
-  const unsaved = Promise.all(
-    frames.map((frame) => frame.executeJavaScript(UNSAVED_CHANGES_PROBE).then((answer) => answer === true, () => false)),
-  ).then((answers) => answers.includes(true));
-  return answerWithin(unsaved, PAGE_ANSWER_MS);
+  const page = contents.mainFrame;
+  const ask = async (frame: WebFrameMain): Promise<boolean> => (await frame.executeJavaScript(UNSAVED_CHANGES_PROBE)) === true;
+  const inner = page.framesInSubtree.filter((frame) => frame !== page);
+  return pageAnswer(ask(page), inner.map(ask), { withinMs: PAGE_ANSWER_MS, innerGraceMs: FRAME_ANSWER_MS });
 }
 
 /**

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { LEAVE, agreeToClose, answerWithin, stuckQuestion, type PageAnswer } from '../src/main/shell-rules';
+import { LEAVE, agreeToClose, pageAnswer, stuckQuestion, type PageAnswer } from '../src/main/shell-rules';
 
 describe('stuckQuestion', () => {
   test('names the tab that is not answering, and staying is the safe default', () => {
@@ -19,7 +19,20 @@ describe('stuckQuestion', () => {
   });
 });
 
-describe('answerWithin', () => {
+describe('pageAnswer', () => {
+  const never = (): Promise<boolean> => new Promise<boolean>(() => undefined);
+  const after = (ms: number, unsaved: boolean): Promise<boolean> => new Promise((resolve) => setTimeout(() => resolve(unsaved), ms));
+  /** Whether a promise has settled by now, without waiting for it. */
+  const settled = async (answer: Promise<unknown>): Promise<boolean> => {
+    let done = false;
+    void answer.then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    return done;
+  };
+  const LIMITS = { withinMs: 5000, innerGraceMs: 1000 };
+
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -28,40 +41,85 @@ describe('answerWithin', () => {
   });
 
   test('a page that says it has unsaved changes objects', async () => {
-    await expect(answerWithin(Promise.resolve(true), 5000)).resolves.toBe('objects');
+    await expect(pageAnswer(Promise.resolve(true), [], LIMITS)).resolves.toBe('objects');
   });
 
   test('a page with nothing unsaved agrees', async () => {
-    await expect(answerWithin(Promise.resolve(false), 5000)).resolves.toBe('agrees');
+    await expect(pageAnswer(Promise.resolve(false), [], LIMITS)).resolves.toBe('agrees');
   });
 
   test('a page that cannot be asked at all has nothing to lose, so it agrees', async () => {
-    await expect(answerWithin(Promise.reject(new Error('the page has gone')), 5000)).resolves.toBe('agrees');
+    await expect(pageAnswer(Promise.reject(new Error('the page has gone')), [], LIMITS)).resolves.toBe('agrees');
   });
 
   test('a page that says nothing in time is silent', async () => {
-    const answer = answerWithin(new Promise<boolean>(() => undefined), 5000);
+    const answer = pageAnswer(never(), [], LIMITS);
     await vi.advanceTimersByTimeAsync(4999);
-    let settled = false;
-    void answer.then(() => {
-      settled = true;
-    });
-    await vi.advanceTimersByTimeAsync(0);
-    expect(settled).toBe(false);
+    expect(await settled(answer)).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await expect(answer).resolves.toBe('silent');
   });
 
   test('a slow answer that arrives in time is used, not thrown away', async () => {
-    const slow = new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 1500));
-    const answer = answerWithin(slow, 5000);
+    const answer = pageAnswer(after(1500, true), [], LIMITS);
     await vi.advanceTimersByTimeAsync(1500);
     await expect(answer).resolves.toBe('objects');
   });
 
   test('once answered, no timer is left running', async () => {
-    await answerWithin(Promise.resolve(false), 5000);
+    await pageAnswer(Promise.resolve(false), [Promise.resolve(false)], LIMITS);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a form inside a frame holds unsaved changes too', async () => {
+    await expect(pageAnswer(Promise.resolve(false), [Promise.resolve(false), Promise.resolve(true)], LIMITS)).resolves.toBe('objects');
+  });
+
+  test('a frame with unsaved changes is heard at once, without waiting for frames that say nothing', async () => {
+    const answer = pageAnswer(never(), [never(), Promise.resolve(true)], LIMITS);
+    await expect(answer).resolves.toBe('objects');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a frame that cannot be asked counts as having nothing unsaved', async () => {
+    await expect(pageAnswer(Promise.resolve(false), [Promise.reject(new Error('gone'))], LIMITS)).resolves.toBe('agrees');
+  });
+
+  test('a frame inside the page that never answers does not make the page "not answering"', async () => {
+    // Seen on a real Mac: something another site put in a sign-in page never replied, and the hub would not quit.
+    const answer = pageAnswer(Promise.resolve(false), [never(), Promise.resolve(false)], LIMITS);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(await settled(answer)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toBe('agrees');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('a frame that is only slow is still waited for, for a moment after the page has answered', async () => {
+    const answer = pageAnswer(after(200, false), [after(900, true)], LIMITS);
+    await vi.advanceTimersByTimeAsync(900);
+    await expect(answer).resolves.toBe('objects');
+  });
+
+  test('the moment for the frames starts when the page answers, not before', async () => {
+    const answer = pageAnswer(after(3000, false), [never()], LIMITS);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(await settled(answer)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(answer).resolves.toBe('agrees');
+  });
+
+  test('the frames never stretch the wait past the limit for the page itself', async () => {
+    const answer = pageAnswer(after(4800, false), [never()], LIMITS);
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(answer).resolves.toBe('agrees');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test('only the page itself can be "not answering", whatever its frames said', async () => {
+    const answer = pageAnswer(never(), [Promise.resolve(false)], LIMITS);
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(answer).resolves.toBe('silent');
   });
 });
 
