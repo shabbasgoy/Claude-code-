@@ -255,7 +255,10 @@ function askToClose(contents: WebContents): void {
     heardFrom(contents);
     closing?.ballot?.gone(contents);
   });
-  if (answeredFor.has(contents)) {
+  // A page the owner has answered for is closed outright. So is one nobody has used: while the hub is
+  // closing, such a page's objection is not listened to anyway, and waiting for it to object (a page
+  // still busy loading, on a slow Mac) would only hold up the quit.
+  if (answeredFor.has(contents) || !touched.has(contents)) {
     if (popup) popup.destroy();
     else contents.close();
   } else if (popup) popup.close();

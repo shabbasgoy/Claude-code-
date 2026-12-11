@@ -1716,6 +1716,19 @@ describe('closing and quitting', () => {
     expect(await hub.quit(15_000)).toBe(true);
   });
 
+  test('with every site open and slow to close, quitting is still quick: pages nobody used are not waited for', async () => {
+    // Every site takes a minute over being told it is about to close, as pages still busy loading on a slow Mac can.
+    await start({ sites: { slowToAnswer: ['https://'] } });
+    await hub.dashboard();
+    const sites = TABS.filter((tab) => tab.kind === 'site').length;
+    await eventually(async () => expect((await hub.siteRequests()).length).toBeGreaterThanOrEqual(sites));
+
+    const started = Date.now();
+    const gone = await hub.quit(10_000);
+    expect(await hub.askedInAll()).toEqual([]);
+    expect(gone, `still running after ${Date.now() - started} ms`).toBe(true);
+  });
+
   test('a page that is stuck but was never typed or clicked in is closed without a question', async () => {
     await start();
     const website = await hub.openTab('website');

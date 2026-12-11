@@ -715,7 +715,8 @@ Done so far (2026-12-10):
   since it loaded is asked at all: the hub notes clicks, taps and keys per
   page, and forgets them when the page loads afresh. A page nobody has
   touched is not asked beforehand, and if it objects as it closes it is not
-  listened to, which is the rule browsers use. Two refinements (from the
+  listened to, which is the rule browsers use, and when the hub closes it,
+  it is closed outright rather than waited for. Two refinements (from the
   review of 0.2.0): clicks and keys that go into a frame from another site
   (a card or enquiry form) are not reported to the hub as the page's, so for
   a page nobody has touched each such frame is asked whether the owner used
@@ -730,8 +731,8 @@ Done so far (2026-12-10):
   out of sight can be slow to answer there, and before this change the hub
   asked every open page.) Off the Mac, the window's close button asks pop-up
   windows too.
-- The built hub is driven through its scenarios by `npm run test:app` (109 at
-  the last count, with the Google tabs), on
+- The built hub is driven through its scenarios by `npm run test:app` (115 at
+  the last count, with the Google tabs and live tabs), on
   Linux and on a Mac (one runs only on a Mac, two only off it): the window
   and tab strip at every width, the waiting list and counts against a
   stand-in for MailCraft, the
