@@ -109,13 +109,22 @@ export class Hub {
     });
   }
 
-  /** The strip of tabs along the top. */
-  chrome(): Promise<Page> {
-    return this.page((url) => url.endsWith('/chrome.html'));
+  /**
+   * The strip of tabs along the top, once it has drawn its tabs. A page can be reached a moment
+   * before its script has drawn anything, and a slow machine makes that moment long enough to read
+   * an empty strip.
+   */
+  async chrome(): Promise<Page> {
+    const page = await this.page((url) => url.endsWith('/chrome.html'));
+    await page.locator('#tabs .tab').first().waitFor({ state: 'attached' });
+    return page;
   }
 
-  dashboard(): Promise<Page> {
-    return this.page((url) => url.endsWith('/dashboard.html'));
+  /** The Dashboard, once it has drawn its list of programs. */
+  async dashboard(): Promise<Page> {
+    const page = await this.page((url) => url.endsWith('/dashboard.html'));
+    await page.locator('#cards .card').first().waitFor({ state: 'attached' });
+    return page;
   }
 
   /** Chooses a tab by clicking it, and gives back the page it shows. */

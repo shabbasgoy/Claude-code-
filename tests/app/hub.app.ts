@@ -114,7 +114,10 @@ describe('the window', () => {
   test("the Dashboard's cards open the other tabs", async () => {
     await start();
     const dashboard = await hub.dashboard();
-    expect(await dashboard.locator('#cards .card strong').allTextContents()).toEqual(['Website', 'Admin', 'Xero', 'Stripe', 'Mail', 'Claude']);
+    // The page can be reached a moment before it has drawn its list, so wait for the list.
+    await eventually(async () =>
+      expect(await dashboard.locator('#cards .card strong').allTextContents()).toEqual(['Website', 'Admin', 'Xero', 'Stripe', 'Mail', 'Claude']),
+    );
     await dashboard.locator('#cards .card', { hasText: 'Xero' }).click();
     const chrome = await hub.chrome();
     await eventually(async () => expect(await chrome.locator('.tab[aria-selected="true"]').getAttribute('data-id')).toBe('xero'));
