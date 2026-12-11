@@ -12,6 +12,16 @@ MailCraft one click away.
   sites, inside the hub's window. Each keeps its sign-in between runs. The
   website and its admin share one sign-in, and Gmail, Calendar and Drive share
   one Google sign-in. See [Gmail, Calendar and Drive](#gmail-calendar-and-drive).
+- Every site tab is live while the hub is open. All of them load as the hub
+  starts, not when their tab is first clicked, and keep running at full speed
+  out of sight, so a new email, payment or message is already there when you
+  switch to the tab. (The Mail tab waits until you choose it, because choosing
+  it starts MailCraft.) This uses more memory than loading one tab at a time:
+  roughly what eight browser tabs use.
+- A tab out of sight cannot open anything: no window, and nothing in your
+  normal browser, because nobody is looking at it. If a site sends its tab to
+  another site as it loads, the tab waits blank until you choose it, then
+  tries the site again in front of you.
 - Back, forward, reload, "tab home" and "open in my normal browser" buttons.
 - A link to somewhere outside a tab's own site opens in your normal browser,
   so a signed-in tab only ever shows its own site.
@@ -378,9 +388,10 @@ a new version, raise `version` in `package.json`.
   pages, and what Back and Reload do around them.
 - `src/main/main.ts`: the window.
 - `tests/app/`: the scenarios that drive the real hub. `hub.ts` starts the
-  built hub with its own empty profile, serves made-up pages in place of
-  every site, and runs a stand-in for MailCraft (`fake-mailcraft.ts`), so no
-  real site or mailbox is touched. `SLINGIN_HUB_MAILCRAFT_SETTINGS` names the
+  built hub with its own empty profile and runs a stand-in for MailCraft
+  (`fake-mailcraft.ts`). `test-sites.cjs` is loaded into the hub before its
+  own code and serves made-up pages in place of every site, so no real site
+  or mailbox is touched even though the hub opens every site as it starts. `SLINGIN_HUB_MAILCRAFT_SETTINGS` names the
   folder the hub reads MailCraft's control key from; the tests point it at
   their own.
 - `src/renderer/`: the tab strip and the program's own pages.

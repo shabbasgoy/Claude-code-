@@ -46,11 +46,16 @@ export function retryPlace(history: readonly string[], showing: number, failedUr
   return history[showing - 1] === failedUrl ? showing - 1 : -1;
 }
 
-/** The "could not be loaded" pages left in a tab's history, other than the one on show: their places, last first. */
+/**
+ * The pages left in a tab's history that are only in the way of Back and Forward, other than the one
+ * on show: "could not be loaded" pages, and the empty page a tab out of sight waits on when its site
+ * sent it elsewhere. Their places, last first.
+ */
 export function stalePages(history: readonly string[], showing: number): number[] {
   const places: number[] = [];
   for (let at = history.length - 1; at >= 0; at -= 1) {
-    if (at !== showing && isErrorPage(history[at] ?? '')) places.push(at);
+    const url = history[at] ?? '';
+    if (at !== showing && (isErrorPage(url) || url === 'about:blank')) places.push(at);
   }
   return places;
 }

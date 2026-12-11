@@ -15,7 +15,7 @@
 // cannot be loaded is reported and does not count against the app, unless no site loads at all.
 // Nor does a page that is slow to answer in step 6: that is reported so it can be seen.
 // The Mail tab is not pressed, because pressing it starts MailCraft on the computer.
-// Pressing a tab loads that site's first page from the internet. Nothing is typed or signed in to.
+// The hub loads every site's first page from the internet as it starts. Nothing is typed or signed in to.
 // Used by scripts/check-mac-app.sh. Needs Node.js 22 or newer.
 
 const port = Number(process.argv[2]);
@@ -56,7 +56,7 @@ function ask(page, expression, seconds = 5) {
       reject(new Error(`the page did not answer within ${seconds} seconds`));
     }, seconds * 1000);
     socket.addEventListener('open', () => {
-      socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
+      socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
     });
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(String(event.data));
@@ -111,6 +111,8 @@ const COUNT_ON = (id) =>
   `(() => { const badge = document.querySelector('.tab[data-id=' + ${quoted(quoted(id))} + '] .badge'); return badge && !badge.hidden ? (badge.textContent ?? '').trim() : ''; })()`;
 const TABS = `Array.from(document.querySelectorAll('#tabs .tab'), (tab) => ({ id: tab.dataset.id ?? '', name: (tab.querySelector('span')?.textContent ?? '').trim() }))`;
 const CHOSEN = `document.querySelector('#tabs .tab[aria-selected="true"]')?.dataset.id ?? ''`;
+/** The address of the page the hub has on show, as the hub tells its tab strip; empty for its own pages. */
+const ADDRESS_ON_SHOW = `window.hub.getState().then((state) => state.address ?? '')`;
 const PRESS = (selector) => `(() => { const found = document.querySelector(${quoted(selector)}); if (!found) return false; found.click(); return true; })()`;
 
 const tabs = await ask(strip, TABS);
@@ -162,21 +164,30 @@ async function showing(id) {
   return { kind: 'blank' };
 }
 
-// 4. Every tab in turn.
+// 4. Every tab in turn. The hub opens every site as it starts and keeps it open out of sight, so a
+//    tab's page is found by the address the hub says it has on show, not by being new.
 let loaded = 0;
 let notLoaded = 0;
 /** The page each tab showed, for step 6. */
 const shownBy = [];
+/** Pages already found for a tab, so that two tabs on the same address (Website and Admin can be) are told apart. */
+const claimed = new Set();
 for (const tab of tabs.slice(1)) {
   if (tab.id === 'mail') {
     console.log(`${tab.name} tab: not pressed (pressing it starts MailCraft on this computer)`);
     continue;
   }
-  const before = new Set((await openPages()).map((page) => page.id));
   await ask(strip, PRESS(`#tabs .tab[data-id=${quoted(tab.id)}]`));
   if (!(await until(5, () => ask(strip, CHOSEN), (id) => id === tab.id))) stop(`${tab.name} tab: pressing it did not choose it.`);
-  const made = await until(10, async () => (await openPages()).find((page) => !before.has(page.id)));
-  if (!made) stop(`${tab.name} tab: pressing it opened no page.`);
+  // A tab whose first page was sent elsewhere has no address at all: it stays blank.
+  const made = await until(SECONDS_PER_TAB, async () => {
+    const address = await ask(strip, ADDRESS_ON_SHOW);
+    if (!address) return undefined;
+    const candidates = (await openPages()).filter((page) => page.url === address);
+    return candidates.find((page) => !claimed.has(page.id)) ?? candidates[0];
+  });
+  if (!made) stop(`${tab.name} tab: stayed blank for ${SECONDS_PER_TAB} seconds. Was its first page sent to the normal browser instead?`);
+  claimed.add(made.id);
 
   const deadline = Date.now() + SECONDS_PER_TAB * 1000;
   let last = { kind: 'blank' };

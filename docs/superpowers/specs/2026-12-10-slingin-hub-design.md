@@ -211,7 +211,19 @@ next, then the dashboard's order list.
 
 - Each site tab keeps its own sign-in between runs.
 - All tabs stay loaded, so switching is instant and nothing is lost in a
-  half-filled form.
+  half-filled form. Every site tab is opened as the window is created, not
+  when first chosen, and runs out of sight as if it were on show (background
+  throttling off, so its timers run at full speed and the page is told it is
+  visible): the owner asked for the tabs to be live while the hub is open,
+  not only once clicked. The Mail tab is the exception: opening it starts
+  MailCraft. A site page out of sight that closes itself is opened again out
+  of sight (within the same three-in-ten-seconds limit as the tab on show).
+- Call: a page out of sight cannot open a window, hand an address to the
+  normal browser or leave its site, because nobody is looking at it and so
+  nobody asked. A tab whose site sends it elsewhere before showing anything
+  waits on an empty page; when the owner chooses it, its site is loaded
+  again on show, and only then does the address go to the normal browser.
+  The empty page is not kept in the history for Back.
 - Links from the dashboard open the matching record inside the Xero or Stripe
   tab, not in an outside browser.
 - A tab only ever shows its own site. A link to another site opens in the

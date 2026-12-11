@@ -16,6 +16,8 @@ export interface HubState {
   loading: boolean;
   /** Whether the active tab is a website (back, forward, reload and home apply). */
   browsable: boolean;
+  /** The address of the page on show; empty for the hub's own pages. */
+  address: string;
   /** How many things are waiting behind each tab, by tab id. Tabs with nothing waiting are left out or zero. */
   badges: Record<string, number>;
 }

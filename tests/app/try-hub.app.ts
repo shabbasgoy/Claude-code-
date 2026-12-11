@@ -81,8 +81,7 @@ test('try-hub.mjs runs the test order, opens the practice items and presses ever
 }, 120_000);
 
 test('try-hub.mjs says which tab did not load when one site cannot be reached, and carries on', async () => {
-  const { hub: running, port } = await start();
-  await running.setUnreachable(['https://go.xero.com']);
+  const { port } = await start({ sites: { unreachable: ['https://go.xero.com'] } });
 
   const tried = await tryHub(port);
 
@@ -94,8 +93,7 @@ test('try-hub.mjs says which tab did not load when one site cannot be reached, a
 }, 120_000);
 
 test('try-hub.mjs says no when not one site could be loaded', async () => {
-  const { hub: running, port } = await start();
-  await running.setUnreachable(['https://']);
+  const { port } = await start({ sites: { unreachable: ['https://'] } });
 
   const tried = await tryHub(port);
 
@@ -104,8 +102,7 @@ test('try-hub.mjs says no when not one site could be loaded', async () => {
 }, 120_000);
 
 test('try-hub.mjs says no when a tab stays blank because its first page led off to another site', async () => {
-  const { hub: running, port } = await start();
-  await running.setLeadingOff(['https://dashboard.stripe.com']);
+  const { hub: running, port } = await start({ sites: { leadingOff: ['https://dashboard.stripe.com'] } });
 
   const tried = await tryHub(port);
 
@@ -128,9 +125,8 @@ test('try-hub.mjs says no when nothing answers on the port', async () => {
 });
 
 test('try-hub.mjs says which page is slow to answer, without failing the app for it', async () => {
-  const { hub: running, port } = await start();
   // A page that takes a long while over being told it is about to close.
-  await running.setSlowToAnswer(['https://dashboard.stripe.com/']);
+  const { port } = await start({ sites: { slowToAnswer: ['https://dashboard.stripe.com/'] } });
 
   const tried = await tryHub(port);
 

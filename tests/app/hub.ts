@@ -19,6 +19,7 @@ import { FakeMailcraft, type FakeMail } from './fake-mailcraft';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const ELECTRON = createRequire(import.meta.url)('electron') as unknown as string;
+const TEST_SITES = path.join(ROOT, 'tests', 'app', 'test-sites.cjs');
 
 /** The addresses the test hub watches for, so no real sender is ever involved. */
 export const TEST_SENDERS = {
@@ -49,6 +50,14 @@ export interface HubOptions {
   mailcraft?: 'running' | 'closed' | 'impostor';
   /** The most memory, in megabytes, the hub's own program may use: a hub that runs away then stops at once instead of filling the machine. */
   memoryLimitMb?: number;
+  /** How the made-up sites behave from the very first page the hub opens; each can be changed later with the matching set… call. */
+  sites?: {
+    unreachable?: string[];
+    leadingOff?: string[];
+    slowToAnswer?: string[];
+    redirects?: Record<string, string>;
+    objecting?: string[];
+  };
   /** Settings for the hub's own environment, over the ones every test hub is given. */
   env?: Record<string, string>;
 }
@@ -140,34 +149,75 @@ export class Hub {
     return page;
   }
 
+  /**
+   * The page the hub's window is showing below the tab strip, once it has loaded. The hub keeps a
+   * page for every site tab, out of sight, so this is found by what is on show, not by what is new.
+   */
+  async pageOnShow(): Promise<Page> {
+    return eventually(async () => {
+      const mark = `on-show-${Date.now()}-${Math.random()}`;
+      const shown = await this.app.evaluate(async ({ BaseWindow, BrowserWindow, WebContentsView }, value) => {
+        const popups = new Set<unknown>(BrowserWindow.getAllWindows());
+        const hub = BaseWindow.getAllWindows().find((candidate) => !popups.has(candidate));
+        const views = (hub?.contentView.children ?? []).filter(
+          (view): view is InstanceType<typeof WebContentsView> =>
+            view instanceof WebContentsView && view.getVisible() && view.getBounds().y > 0 && !view.webContents.getURL().endsWith('/chrome.html'),
+        );
+        if (views.length !== 1) return { url: '', views: views.length };
+        const contents = views[0]!.webContents;
+        if (contents.isLoading() || contents.isCrashed()) return { url: '', views: 1 };
+        // Not as the owner: script the hub itself runs is not the owner using the page.
+        await contents.executeJavaScript(`window.__hubOnShow = ${JSON.stringify(value)}`, false);
+        return { url: contents.getURL(), views: 1 };
+      }, mark);
+      if (!shown.url) throw new Error(`no single loaded page on show (${shown.views} on show)`);
+      for (const page of this.app.windows()) {
+        if (page.isClosed() || page.url() !== shown.url) continue;
+        const found = await Promise.race([
+          page.evaluate(() => (window as unknown as { __hubOnShow?: string }).__hubOnShow).catch(() => undefined),
+          new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 1000)),
+        ]);
+        if (found === mark) return page;
+      }
+      throw new Error(`the page on show (${shown.url}) is not one the test can reach`);
+    });
+  }
+
+  /**
+   * The address and words of the page the hub's window is showing below the tab strip, read by the
+   * hub itself. Unlike a page handle, this still works for a page that had to be started afresh.
+   */
+  onShow(): Promise<{ url: string; text: string } | null> {
+    return this.app.evaluate(async ({ BaseWindow, BrowserWindow, WebContentsView }) => {
+      const popups = new Set<unknown>(BrowserWindow.getAllWindows());
+      const hub = BaseWindow.getAllWindows().find((candidate) => !popups.has(candidate));
+      const views = (hub?.contentView.children ?? []).filter(
+        (view): view is InstanceType<typeof WebContentsView> =>
+          view instanceof WebContentsView && view.getVisible() && view.getBounds().y > 0 && !view.webContents.getURL().endsWith('/chrome.html'),
+      );
+      const contents = views.length === 1 ? views[0]!.webContents : undefined;
+      if (!contents || contents.isCrashed() || contents.isLoading()) return null;
+      return { url: contents.getURL(), text: (await contents.executeJavaScript('document.body.innerText', false)) as string };
+    });
+  }
+
   /** Chooses a tab by clicking it, and gives back the page it shows. */
   async openTab(id: string): Promise<Page> {
     const chrome = await this.chrome();
-    const known = this.tabPages.get(id);
-    const tab = chrome.locator(`.tab[data-id="${id}"]`);
-    if (known && !known.isClosed()) {
-      await tab.click();
-    } else {
-      const before = new Set(this.app.windows());
-      await tab.click();
-      const made = await eventually(() => {
-        const fresh = this.app.windows().filter((page) => !before.has(page) && !page.isClosed());
-        if (id === 'dashboard' || fresh.length === 0) {
-          const dashboard = this.app.windows().find((page) => page.url().endsWith('/dashboard.html'));
-          if (id === 'dashboard' && dashboard) return dashboard;
-          throw new Error(`the ${id} tab made no page; open pages: ${this.urls().join(' | ')}`);
-        }
-        return fresh[0]!;
-      });
-      // The hub answers a page's "unsaved changes" objection itself; the test driver must keep out of it.
-      made.on('dialog', () => undefined);
-      this.tabPages.set(id, made);
-    }
+    await chrome.locator(`.tab[data-id="${id}"]`).click();
     await eventually(async () => {
       const selected = await chrome.locator('.tab[aria-selected="true"]').getAttribute('data-id');
       if (selected !== id) throw new Error(`the ${id} tab is not selected (${String(selected)} is)`);
     });
-    const page = this.tabPages.get(id)!;
+    const known = this.tabPages.get(id);
+    if (known && !known.isClosed()) {
+      await known.waitForLoadState('load');
+      return known;
+    }
+    const page = await this.pageOnShow();
+    // The hub answers a page's "unsaved changes" objection itself; the test driver must keep out of it.
+    page.on('dialog', () => undefined);
+    this.tabPages.set(id, page);
     await page.waitForLoadState('load');
     return page;
   }
@@ -465,8 +515,18 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     // A made-up camera and microphone, so a page asking for them gets as far as the hub's answer.
     '--use-fake-device-for-media-stream',
     ...(options.memoryLimitMb ? [`--js-flags=--max-old-space-size=${options.memoryLimitMb}`] : []),
+    // The made-up sites, set up before the hub's own code runs (see test-sites.cjs).
+    '-r',
+    TEST_SITES,
     ROOT,
   ];
+  const partitions = [...new Set(TABS.flatMap((tab) => (tab.kind === 'site' ? [tab.partition] : [])))];
+  const setup = {
+    sitePartitions: partitions,
+    askedLog: path.join(folder, 'asked.log'),
+    downloads: path.join(folder, 'downloads'),
+    sites: options.sites ?? {},
+  };
   const env: Record<string, string> = {
     ...(Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== undefined)) as Record<string, string>),
     SLINGIN_HUB_MAILCRAFT_PORT: String(fake.port),
@@ -476,70 +536,15 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     SLINGIN_HUB_WEBSITE_SENDERS: TEST_SENDERS.website,
     SLINGIN_HUB_STRIPE_SENDERS: TEST_SENDERS.stripe,
     SLINGIN_HUB_XERO_SENDERS: TEST_SENDERS.xero,
+    SLINGIN_HUB_TEST_SETUP: JSON.stringify(setup),
     ...options.env,
   };
 
   const app = await _electron.launch({ executablePath: ELECTRON, args, env });
   const hub = new Hub(app, fake, folder, args, env);
-  const partitions = [...new Set(TABS.flatMap((tab) => (tab.kind === 'site' ? [tab.partition] : [])))];
-  const setup = { sitePartitions: partitions, askedLog: path.join(folder, 'asked.log'), downloads: path.join(folder, 'downloads') };
-  await app.evaluate(async ({ app: electronApp, dialog, session, shell }, { sitePartitions, askedLog, downloads }) => {
+  await app.evaluate(async ({ app: electronApp }) => {
     await electronApp.whenReady();
-    const files = process.getBuiltinModule('node:fs');
-    const globals = globalThis as unknown as TestGlobals;
-    globals.__opened = [];
-    globals.__asked = [];
-    globals.__answer = 1;
-    globals.__requests = [];
-    globals.__agents = [];
-    globals.__unreachable = [];
-    globals.__leadingOff = [];
-    globals.__slowToAnswer = [];
-    globals.__redirects = {};
-    globals.__objecting = [];
-    shell.openExternal = (url: string) => {
-      globals.__opened.push(url);
-      return Promise.resolve();
-    };
-    dialog.showMessageBoxSync = ((...given: unknown[]) => {
-      const { message } = given[given.length - 1] as { message: string };
-      globals.__asked.push(message);
-      files.appendFileSync(askedLog, `${message}\n`);
-      return globals.__answer;
-    }) as typeof dialog.showMessageBoxSync;
-    for (const partition of sitePartitions) {
-      // A file a site sends is saved into the test's own folder, so no "save as" window is ever shown.
-      session.fromPartition(partition).on('will-download', (_event, item) => {
-        item.setSavePath(`${downloads}/${Date.now()}-${item.getFilename()}`);
-      });
-      session.fromPartition(partition).protocol.handle('https', (request) => {
-        globals.__requests.push(request.url);
-        globals.__agents.push(`${request.url} ${request.headers.get('user-agent') ?? ''}`);
-        if (globals.__unreachable.some((prefix) => request.url.startsWith(prefix))) return Response.error();
-        if (globals.__leadingOff.some((prefix) => request.url.startsWith(prefix))) {
-          return new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } });
-        }
-        const onward = globals.__redirects[request.url];
-        if (onward) return new Response(null, { status: 302, headers: { location: onward } });
-        const { host, pathname } = new URL(request.url);
-        // Two kinds of made-up address that never show a page: a file the site sends, and one that leads off to another site.
-        if (pathname.endsWith('.csv')) {
-          return new Response('code,quantity\n000001,2\n', { headers: { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="export.csv"' } });
-        }
-        if (pathname.startsWith('/leaving/')) {
-          return new Response(null, { status: 302, headers: { location: `https://elsewhere.example/${pathname.slice('/leaving/'.length)}` } });
-        }
-        const slow = globals.__slowToAnswer.some((prefix) => request.url.startsWith(prefix))
-          ? '<script>addEventListener("beforeunload", () => { const until = Date.now() + 60000; while (Date.now() < until) { /* busy */ } });</script>'
-          : '';
-        const objecting = globals.__objecting.some((prefix) => request.url.startsWith(prefix))
-          ? '<script>addEventListener("beforeunload", (event) => { event.preventDefault(); event.returnValue = ""; });</script>'
-          : '';
-        const page = `<!doctype html><meta charset="utf-8"><title>Made-up ${host}</title>
-<body><h1 id="where">${host}${pathname}</h1><p><textarea id="notes" rows="3" cols="40"></textarea></p>${slow}${objecting}</body>`;
-        return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } });
-      });
-    }
-  }, setup);
+    if (!(globalThis as unknown as { __sitesReady?: boolean }).__sitesReady) throw new Error('the made-up sites were not set up');
+  });
   return hub;
 }

@@ -125,6 +125,13 @@ describe('stalePages', () => {
   test('nothing when there are none', () => {
     expect(stalePages([A, GONE], 1)).toEqual([]);
   });
+  test('also the empty page a tab out of sight was left on, once its site has loaded over it', () => {
+    expect(stalePages(['about:blank', A], 1)).toEqual([0]);
+    expect(stalePages(['about:blank', OOPS, GONE], 2)).toEqual([1, 0]);
+  });
+  test('but not an empty page on show', () => {
+    expect(stalePages([A, 'about:blank'], 1)).toEqual([]);
+  });
 });
 
 describe('isErrorPage', () => {

@@ -16,6 +16,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { Frame, Page } from 'playwright-core';
 import type { FakeMail } from './fake-mailcraft';
+import { TABS } from '../../src/main/tabs';
 import { LEAVE, STAY, eventually, launchHub, type Hub, type HubOptions } from './hub';
 
 const mailbox = (): FakeMail[] => [
@@ -110,13 +111,36 @@ describe('the window', () => {
     expect(await hub.app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.getTitle())).toBe('Slingin Equipment HUB');
   });
 
-  test('only the tab on show has been loaded: nothing is fetched for tabs never chosen', async () => {
+  test('every site is opened as the hub starts, without its tab being chosen, so it is up to date when it is', async () => {
     await start();
     await hub.dashboard();
-    expect(await hub.siteRequests()).toEqual([]);
-    await hub.openTab('stripe');
-    const hosts = new Set((await hub.siteRequests()).map((url) => new URL(url).host));
-    expect([...hosts]).toEqual(['dashboard.stripe.com']);
+    const starts = TABS.flatMap((tab) => (tab.kind === 'site' ? [tab.url] : []));
+    await eventually(async () => expect(new Set(await hub.siteRequests())).toEqual(new Set(starts)));
+    // Each once, and the Dashboard is still the tab on show.
+    expect((await hub.siteRequests()).length).toBe(starts.length);
+    const chrome = await hub.chrome();
+    expect(await chrome.locator('.tab[aria-selected="true"]').getAttribute('data-id')).toBe('dashboard');
+    // The Mail tab is left until it is chosen: choosing it starts MailCraft.
+    expect(hub.app.windows().some((page) => page.url().endsWith('/mail.html'))).toBe(false);
+  });
+
+  test('a site out of sight keeps running as if it were on show, so it can keep itself up to date', async () => {
+    await start();
+    await hub.openTab('xero');
+    await hub.openTab('dashboard');
+    const sites = await hub.app.evaluate(async ({ webContents }) => {
+      const pages = webContents.getAllWebContents().filter((contents) => contents.getURL().startsWith('https://'));
+      return Promise.all(
+        pages.map(async (contents) => ({
+          url: contents.getURL(),
+          slowedWhenHidden: contents.getBackgroundThrottling(),
+          // Read by the hub, not as the owner.
+          seenAs: (await contents.executeJavaScript('document.visibilityState', false)) as string,
+        })),
+      );
+    });
+    expect(sites.length).toBe(TABS.filter((tab) => tab.kind === 'site').length);
+    for (const site of sites) expect(site, site.url).toEqual({ url: site.url, slowedWhenHidden: false, seenAs: 'visible' });
   });
 
   test("the Dashboard's cards open the other tabs", async () => {
@@ -599,6 +623,21 @@ describe('the site tabs', () => {
     expect(userAgent).not.toMatch(/electron|slingin/i);
   });
 
+  test('the tab strip is told the address of the page on show, and nothing for the hub’s own pages', async () => {
+    await start();
+    const chrome = await hub.chrome();
+    const address = (): Promise<string> => chrome.evaluate(async () => (await window.hub.getState()).address);
+    expect(await address()).toBe('');
+    const xero = await hub.openTab('xero');
+    expect(await address()).toBe('https://go.xero.com/');
+    await xero.evaluate(() => {
+      location.href = '/invoices';
+    });
+    await eventually(async () => expect(await address()).toBe('https://go.xero.com/invoices'));
+    await hub.openTab('dashboard');
+    expect(await address()).toBe('');
+  });
+
   test('links inside the site stay in the tab, and Back, Forward and Home work', async () => {
     await start();
     const website = await hub.openTab('website');
@@ -639,8 +678,9 @@ describe('the site tabs', () => {
       }, address);
     }
     await eventually(async () => expect(website.url()).toBe('https://slingin.com.au/'));
-    const requested = (await hub.siteRequests()).map((url) => new URL(url).host);
-    expect(new Set(requested)).toEqual(new Set(['slingin.com.au']));
+    const requested = new Set((await hub.siteRequests()).map((url) => new URL(url).host));
+    for (const host of ['slingin.com.au.elsewhere.example', 'notslingin.com.au']) expect(requested.has(host), host).toBe(false);
+    expect((await hub.siteRequests()).filter((url) => url.startsWith('http:'))).toEqual([]);
   });
 
   test('an email link opens the mail program; a link to a file on the computer goes nowhere', async () => {
@@ -746,8 +786,7 @@ describe('the site tabs', () => {
   });
 
   test('a site that cannot be reached shows the hub’s own page, and Reload tries the same address again', async () => {
-    await start();
-    await hub.setUnreachable(['https://go.xero.com/']);
+    await start({ sites: { unreachable: ['https://go.xero.com/'] } });
     const xero = await hub.openTab('xero');
     await eventually(async () => expect(await xero.locator('h1').textContent()).toBe('Xero could not be loaded'));
     const chrome = await hub.chrome();
@@ -943,8 +982,7 @@ describe('the Google tabs', () => {
   });
 
   test('with nobody signed in, Google sends the tab to its sales pages; the tab shows Google’s sign-in page instead', async () => {
-    await start();
-    await hub.setRedirects({ [GMAIL]: SALES_PAGE });
+    await start({ sites: { redirects: { [GMAIL]: SALES_PAGE } } });
     const gmail = await hub.openTab('gmail');
     await eventually(async () => expect(gmail.url()).toBe(GMAIL_SIGN_IN));
     expect(await where(gmail)).toBe('accounts.google.com/ServiceLogin');
@@ -990,8 +1028,7 @@ describe('the Google tabs', () => {
   });
 
   test('a sign-in page that itself leads to the sales pages is not gone round for ever', async () => {
-    await start();
-    await hub.setRedirects({ [GMAIL]: SALES_PAGE, [GMAIL_SIGN_IN]: SALES_PAGE });
+    await start({ sites: { redirects: { [GMAIL]: SALES_PAGE, [GMAIL_SIGN_IN]: SALES_PAGE } } });
     await (await hub.chrome()).locator('.tab[data-id="gmail"]').click();
     // After a few tries the hub stops, and the page Google insists on goes to the normal browser like any other site's.
     await eventually(async () => expect(await hub.opened()).toEqual([SALES_PAGE]));
@@ -1281,8 +1318,7 @@ describe('a page that cannot be loaded', () => {
   });
 
   test('when a tab’s very first page fails, Back is not offered', async () => {
-    await start();
-    await hub.setUnreachable(['https://go.xero.com/']);
+    await start({ sites: { unreachable: ['https://go.xero.com/'] } });
     const xero = await hub.openTab('xero');
     const chrome = await hub.chrome();
     await eventually(async () => expect(await failure(xero)).toBe('Xero could not be loaded'));
@@ -1334,6 +1370,59 @@ describe('a page that goes away by itself', () => {
     await eventually(async () => expect(await where(again)).toBe('slingin.com.au/'));
   });
 
+  test('a site out of sight cannot send anything to the normal browser or open a window: nobody asked it to', async () => {
+    await start();
+    await hub.openTab('website');
+    await hub.openTab('dashboard');
+    await hub.runInPage('https://go.xero.com/', 'location.href = "https://elsewhere.example/from-out-of-sight"');
+    await hub.runInPage('https://go.xero.com/', 'window.open("https://elsewhere.example/advert"); window.open("https://go.xero.com/report"); undefined');
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(await hub.opened()).toEqual([]);
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
+    // It stays where it was.
+    expect(await hub.textOf('https://go.xero.com/')).toContain('go.xero.com/');
+  });
+
+  test('a site whose first page sends its tab elsewhere waits, blank, until its tab is chosen; then it is tried again on show', async () => {
+    await start({ sites: { leadingOff: ['https://dashboard.stripe.com'] } });
+    await hub.dashboard();
+    await eventually(async () => expect(await hub.siteRequests()).toContain('https://dashboard.stripe.com/'));
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(await hub.opened()).toEqual([]);
+
+    const chrome = await hub.chrome();
+    await chrome.locator('.tab[data-id="stripe"]').click();
+    await eventually(async () => expect(await hub.opened()).toEqual(['https://elsewhere.example/']));
+    expect((await hub.siteRequests()).filter((url) => url === 'https://dashboard.stripe.com/').length).toBe(2);
+    // The empty page it waited on is not somewhere Back can go.
+    expect(await chrome.locator('#back').isDisabled()).toBe(true);
+
+    // Once the site lets the tab in, choosing it again brings the site, with nothing to go Back to.
+    await hub.setLeadingOff([]);
+    await hub.openTab('dashboard');
+    const stripe = await hub.openTab('stripe');
+    await eventually(async () => expect(await where(stripe)).toBe('dashboard.stripe.com/'));
+    await eventually(async () => expect(await chrome.locator('#reload').isDisabled()).toBe(false));
+    expect(await chrome.locator('#back').isDisabled()).toBe(true);
+  });
+
+  test('a page out of sight that closes itself is opened again out of sight, and the tab on show is left alone', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.locator('#notes').click();
+    await xero.keyboard.type('a reply in progress');
+    const before = (await hub.siteRequests()).filter((url) => url === 'https://slingin.com.au/').length;
+    await hub.runInPage('https://slingin.com.au/', 'window.close()');
+
+    // The Website tab's site is opened again straight away, not only when its tab is next chosen.
+    await eventually(async () =>
+      expect((await hub.siteRequests()).filter((url) => url === 'https://slingin.com.au/').length).toBeGreaterThan(before),
+    );
+    await eventually(async () => expect(await hub.textOf('https://slingin.com.au/')).toContain('slingin.com.au/'));
+    expect(await chosenTab()).toBe('xero');
+    expect(await xero.locator('#notes').inputValue()).toBe('a reply in progress');
+  });
+
   test('a page that keeps closing itself is not opened again for ever', async () => {
     await start();
     await hub.openTab('website');
@@ -1372,8 +1461,8 @@ describe('a page that goes away by itself', () => {
     expect(await chosenTab()).toBe('website');
     const chrome = await hub.chrome();
     await chrome.locator('#reload').click();
-    await eventually(async () => expect(await hub.textOf('https://slingin.com.au/')).toContain('slingin.com.au/'));
-    expect(await hub.textOf('data:text/html')).toBeNull();
+    // The tab shows its site again, in place of the page that said it had stopped.
+    await eventually(async () => expect(await hub.onShow()).toEqual({ url: 'https://slingin.com.au/', text: expect.stringContaining('slingin.com.au/') as unknown as string }));
   });
 
   test('a page that stops working in a tab out of sight is put right too, and the tab on show is left alone', async () => {

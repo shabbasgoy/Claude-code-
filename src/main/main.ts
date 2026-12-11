@@ -302,9 +302,10 @@ function callOffClosing(): void {
   answeredFor.clear();
   for (const contents of [...unanswered.keys()]) heardFrom(contents);
   quit.resumed();
-  // Should a page have objected only once the closing had begun, tabs closed before it open again
-  // when they are next selected; the one on show is needed now.
+  // Should a page have objected only once the closing had begun, tabs closed before it open again:
+  // the one on show at once, and the sites out of sight, which are kept live.
   if (window && !pages.has(activeId)) selectTab(activeId);
+  openSiteTabs();
 }
 
 /** Closes a window a page opened if nothing was ever shown in it: it only started a download, or only led to another site. */
@@ -329,6 +330,16 @@ function closeIfEmpty(contents: WebContents): void {
 }
 
 /**
+ * Whether the owner can see a page: a pop-up window on the screen, or the tab on show in the hub's
+ * window while that window is on the screen. Site tabs are kept open out of sight too.
+ */
+function onShow(contents: WebContents): boolean {
+  const popup = popupOf(contents);
+  if (popup) return popup.isVisible();
+  return Boolean(window?.isVisible()) && pages.get(activeId)?.webContents === contents;
+}
+
+/**
  * Keeps a signed-in tab, and any window it opens, on its own service. `signInFor`, given for a tab
  * whose site turns signed-out visitors away, names the sign-in page to show in place of an address.
  */
@@ -345,8 +356,19 @@ function guard(contents: WebContents, service: ServiceHosts, signInFor?: (url: s
       });
       return;
     }
-    if (decision === 'external') openOutside(url);
-    closeIfEmpty(contents);
+    if (onShow(contents)) {
+      if (decision === 'external') openOutside(url);
+      closeIfEmpty(contents);
+      return;
+    }
+    // A page out of sight has nobody looking at it, so nobody asked for anything to open in the normal
+    // browser: it stays where it was. One that has never shown anything waits on an empty page; its
+    // site is tried again, on show, when its tab is chosen.
+    if (contents.getURL() === '') {
+      setImmediate(() => {
+        if (!contents.isDestroyed() && contents.getURL() === '') void contents.loadURL('about:blank');
+      });
+    }
   };
   contents.on('will-navigate', (event, url) => check(event, url));
   contents.on('input-event', (_event, input) => touched.input(contents, pageInput(input)));
@@ -367,6 +389,8 @@ function guard(contents: WebContents, service: ServiceHosts, signInFor?: (url: s
     else callOffClosing();
   });
   contents.setWindowOpenHandler(({ url }) => {
+    // Nor can a page out of sight open a window, or anything in the normal browser.
+    if (!onShow(contents)) return { action: 'deny' };
     const decision = decidePopup(service, url);
     if (decision === 'window') {
       if (mayOpenPopup(openPopups)) return { action: 'allow', overrideBrowserWindowOptions: popupWindowOptions() };
@@ -422,7 +446,15 @@ function prepareSession(partition: string, identity: 'plain' | 'own'): void {
 
 function createSitePage(tab: SiteTab): WebContentsView {
   const view = new WebContentsView({
-    webPreferences: { partition: tab.partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
+    webPreferences: {
+      partition: tab.partition,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      // Out of sight, a page would otherwise be slowed right down and told it is hidden, and many
+      // sites then stop updating themselves. Every site tab stays live, as if it were on show.
+      backgroundThrottling: false,
+    },
   });
   const contents = view.webContents;
   // A sign-in page that itself led back to where the site sends signed-out visitors would go round for ever.
@@ -493,9 +525,12 @@ function pageFor(tab: Tab): WebContentsView {
       pages.delete(tab.id);
       if (!window || window.isDestroyed()) return;
       window.contentView.removeChildView(made);
-      // A page can close itself ("you can close this window now"). When that was the tab on show,
-      // and the hub is not closing its pages itself, the tab gets its site again rather than a blank.
-      if (!closing && tab.id === activeId && mayOpenAgain(Date.now())) selectTab(tab.id);
+      // A page can close itself ("you can close this window now"). Unless the hub is closing its pages
+      // itself, the tab gets its site again rather than a blank: on show if it was, and otherwise out
+      // of sight, so that it stays live.
+      if (closing || !mayOpenAgain(Date.now())) return;
+      if (tab.id === activeId) selectTab(tab.id);
+      else if (tab.kind === 'site') openSiteTabs();
     });
     for (const event of ['did-navigate', 'did-navigate-in-page', 'did-start-loading', 'did-stop-loading'] as const) {
       view.webContents.on(event as 'did-stop-loading', () => {
@@ -506,6 +541,17 @@ function pageFor(tab: Tab): WebContentsView {
   return view;
 }
 
+/**
+ * Opens a page for every site tab that has none, out of sight. Site tabs are kept live, so what a site
+ * shows (a new email, a payment) is up to date before its tab is chosen. The Mail tab is left until it
+ * is chosen: its page starts MailCraft.
+ */
+function openSiteTabs(): void {
+  if (!window) return;
+  for (const tab of TABS) if (tab.kind === 'site') pageFor(tab);
+  arrange();
+}
+
 function currentState(): HubState {
   const tab = tabById(activeId);
   const contents = pages.get(activeId)?.webContents;
@@ -514,6 +560,7 @@ function currentState(): HubState {
     tabs: TABS.map(({ id, label, kind }) => ({ id, label, kind })),
     activeId,
     browsable,
+    address: browsable && contents && !contents.isDestroyed() ? contents.getURL() : '',
     canGoBack: browsable && contents !== undefined && backPlace(contents) >= 0,
     canGoForward: browsable && (contents?.navigationHistory.canGoForward() ?? false),
     loading: browsable && (contents?.isLoading() ?? false),
@@ -550,8 +597,14 @@ function selectTab(id: string): void {
   }
   // A Mail page that is only now being created asks for MailCraft itself once it has loaded.
   const mailPageWasOpen = pages.has('mail');
+  const pageWasOpen = pages.has(id);
   const view = pageFor(tab);
   arrange();
+  // A site tab left blank out of sight (its site sent it elsewhere) tries its site again, now on show.
+  const shown = view.webContents;
+  if (tab.kind === 'site' && pageWasOpen && !shown.isLoading() && (shown.getURL() === '' || shown.getURL() === 'about:blank')) {
+    void shown.loadURL(tab.url);
+  }
   view.webContents.focus();
   sendState();
   if (id === 'mail' && mailPageWasOpen) void showMailcraft();
@@ -876,6 +929,7 @@ function createWindow(): void {
     failedAddress.clear();
   });
   selectTab(activeId);
+  openSiteTabs();
 }
 
 if (!app.requestSingleInstanceLock()) {
