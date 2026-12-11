@@ -55,8 +55,12 @@ shows which version you have.
   notifications. See
   [MailCraft](https://github.com/shabbasgoy/Claude-code-#mailcraft) on the
   repository's front page.
-- Your own sign-ins for Xero, Stripe and Claude. Each tab asks once and
-  remembers.
+- Your own sign-ins for Xero, Stripe, Claude and Google (one Google sign-in
+  covers the Gmail, Calendar and Drive tabs). Each asks once and remembers.
+  Sign in to the business Google account first. If Google says "This browser
+  or app may not be secure", use the button at the top right of the tab to
+  open it in your normal browser instead; see
+  [Gmail, Calendar and Drive](https://github.com/shabbasgoy/Claude-code-#gmail-calendar-and-drive).
 
 ### How this file was made
 

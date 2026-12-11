@@ -1,21 +1,25 @@
 # Slingin Equipment HUB
 
-One Mac window for running Slingin orders: the website, the website admin,
-Xero, Stripe and Claude as tabs, with MailCraft one click away.
+One Mac window for running Slingin: the website, the website admin, Xero,
+Stripe, Claude and Google Workspace (Gmail, Calendar, Drive) as tabs, with
+MailCraft one click away.
 
 ## What works now
 
-- Seven tabs: Dashboard, Website, Admin, Xero, Stripe, Mail, Claude.
-- Website, Admin, Xero, Stripe and Claude are the real sites, inside the hub's
-  window. Each keeps its sign-in between runs. The website and its admin share
-  one sign-in.
+- Ten tabs: Dashboard, Website, Admin, Xero, Stripe, Mail, Claude, Gmail,
+  Calendar, Drive.
+- Website, Admin, Xero, Stripe, Claude, Gmail, Calendar and Drive are the real
+  sites, inside the hub's window. Each keeps its sign-in between runs. The
+  website and its admin share one sign-in, and Gmail, Calendar and Drive share
+  one Google sign-in. See [Gmail, Calendar and Drive](#gmail-calendar-and-drive).
 - Back, forward, reload, "tab home" and "open in my normal browser" buttons.
 - A link to somewhere outside a tab's own site opens in your normal browser,
   so a signed-in tab only ever shows its own site.
 - A report, PDF or preview that a site opens in a new window gets its own
   window, kept on that site. Only the site's own pages can open one: an advert
   or widget from another site inside the page cannot. A new window that only
-  started a download, or only led to another site, closes by itself.
+  started a download, or only led to another site (including one opened empty
+  and then sent there), closes by itself.
 - If a page has unsaved changes when you reload, leave or close it, or when
   you quit the hub, the hub asks first ("Leave Xero?"), as a browser would.
   Every open tab and window is asked before any of them is closed, so
@@ -265,9 +269,49 @@ To stop the hub starting MailCraft by itself, set `SLINGIN_HUB_START_MAILCRAFT=0
 ## Signing in
 
 Sign in to Xero and Stripe with an email address and password, and to Claude
-with the code it emails you. "Sign in with Google" inside a tab opens in your
-normal browser instead and will not sign the tab in, because Google does not
-allow sign-in from inside other programs.
+with the code it emails you. "Sign in with Google" inside the Xero, Stripe or
+Claude tab opens in your normal browser instead and will not sign that tab in:
+each tab is kept to its own site, and Google's sign-in page is not part of
+Xero, Stripe or Claude.
+
+## Gmail, Calendar and Drive
+
+The three Google tabs are mail.google.com, calendar.google.com and
+drive.google.com, the same as in a browser. Sign in once, in any of the
+three, and all three are signed in. Sign in to the business account first:
+the tabs open on the first account signed in.
+
+Google can refuse a sign-in from a program that is not a browser ("Couldn't
+sign you in. This browser or app may not be secure"). The hub tells Google
+honestly what it is and does not pretend to be Chrome, which Google's rules
+forbid; others report that Google accepts sign-ins made this way. **This has
+not been tried with a real account yet**, because only you can sign in to
+yours. If Google refuses, use the button at the top right of the tab to open
+Gmail, Calendar or Drive in your normal browser; everything else in the hub
+is unaffected.
+
+What to expect in these tabs:
+
+- A document, spreadsheet or presentation opened from Drive gets its own
+  window. So does a file's preview.
+- A link in an email opens in your normal browser, like any link that leaves
+  a tab's own site.
+- If nobody is signed in, Google sends visitors to its sales pages. The tab
+  shows Google's sign-in page instead.
+- If the sign-in offers a passkey, Touch ID or a security key and then waits
+  for ever, choose **Try another way** and use your password or the prompt on
+  your phone. Those need an app signed with an Apple developer certificate.
+- Google Meet does not work inside the hub, because sites in the tabs may not
+  use the camera or microphone. A Meet link opens in your normal browser.
+- Gmail's own new-mail pop-ups and Calendar's reminders do not appear:
+  notifications from sites are refused. The hub's own notifications (quote
+  requests, orders, payments) are not affected.
+- In Docs and Sheets, paste with ⌘V. **Edit › Paste** in the document's own
+  menu asks to read the clipboard, which sites in the tabs may not do.
+- The Gmail tab shows no red number. The numbers on the tabs come from
+  MailCraft.
+- Google asks you to sign in again every so often (every 14 days for a
+  Workspace account, unless your Workspace settings say otherwise).
 
 The Claude tab is claude.ai, the same as in a browser. Claude there cannot see
 or change the other tabs. If claude.ai shows a "verify you are human" box,
@@ -282,7 +326,7 @@ HUB Safe Storage" use the Keychain. Choose Always Allow.
 
 | Keys | Does |
 |---|---|
-| ⌘1 to ⌘7 | Switch tab |
+| ⌘1 to ⌘9 | Switch to one of the first nine tabs (Drive, the tenth, is clicked or chosen from the View menu) |
 | ⌘[ and ⌘] | Back and forward |
 | ⌘R | Reload the tab |
 | ⇧⌘H | Back to the tab's first page |
@@ -311,7 +355,11 @@ marked as opened, every tab but Mail pressed), and posted on the Releases
 page if that version is not there yet (`scripts/publish-mac-app.sh`). To post
 a new version, raise `version` in `package.json`.
 
-- `src/main/tabs.ts`: the tab list. Add a site here.
+- `src/main/tabs.ts`: the tab list. Add a site here. A tab names the domains
+  it may browse, where its sign-in is kept, and optionally `identity: 'own'`
+  (it tells its site what the hub really is, rather than looking like plain
+  Chrome) and `signedOut` (the sign-in page to show when the site sends a
+  signed-out visitor somewhere outside the tab). The Google tabs use both.
 - `src/main/navigation.ts`: which addresses a tab may open.
 - `src/main/mailcraft.ts`: finding, starting and talking to MailCraft.
 - `src/main/notify/`: recognising the emails, counting what is waiting,

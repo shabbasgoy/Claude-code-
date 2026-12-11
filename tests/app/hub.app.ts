@@ -9,6 +9,8 @@
  * Run with: npm run test:app   (on Linux without a screen: xvfb-run -a npm run test:app)
  */
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -31,7 +33,7 @@ const mailbox = (): FakeMail[] => [
   { id: 8, from: 'orders@shop.example', subject: 'Quote request: Doubtful Sender (3 items)', read: false, received: '2026-01-05T07:00:00Z', failedCheck: true },
 ];
 
-const NO_BADGES = { dashboard: '', website: '', admin: '', xero: '', stripe: '', mail: '', claude: '' };
+const NO_BADGES = { dashboard: '', website: '', admin: '', xero: '', stripe: '', mail: '', claude: '', gmail: '', calendar: '', drive: '' };
 /** The hub looks for mail every 20 seconds; this is long enough to be sure of one look. */
 const ONE_LOOK = 30_000;
 
@@ -84,7 +86,7 @@ async function leaveUnsaved(page: Page): Promise<void> {
 }
 
 describe('the window', () => {
-  test('shows the seven tabs with the Dashboard chosen', async () => {
+  test('shows the ten tabs with the Dashboard chosen', async () => {
     await start();
     const chrome = await hub.chrome();
     expect(await chrome.locator('.tab > span:first-child').allTextContents()).toEqual([
@@ -95,6 +97,9 @@ describe('the window', () => {
       'Stripe',
       'Mail',
       'Claude',
+      'Gmail',
+      'Calendar',
+      'Drive',
     ]);
     expect(await chrome.locator('.tab[aria-selected="true"]').getAttribute('data-id')).toBe('dashboard');
     // The Dashboard is not a website, so there is nothing to go back to, reload or open elsewhere.
@@ -119,8 +124,20 @@ describe('the window', () => {
     const dashboard = await hub.dashboard();
     // The page can be reached a moment before it has drawn its list, so wait for the list.
     await eventually(async () =>
-      expect(await dashboard.locator('#cards .card strong').allTextContents()).toEqual(['Website', 'Admin', 'Xero', 'Stripe', 'Mail', 'Claude']),
+      expect(await dashboard.locator('#cards .card strong').allTextContents()).toEqual([
+        'Website',
+        'Admin',
+        'Xero',
+        'Stripe',
+        'Mail',
+        'Claude',
+        'Gmail',
+        'Calendar',
+        'Drive',
+      ]),
     );
+    // Every card says what its program is for.
+    for (const text of await dashboard.locator('#cards .card span').allTextContents()) expect(text.trim()).not.toBe('');
     await dashboard.locator('#cards .card', { hasText: 'Xero' }).click();
     const chrome = await hub.chrome();
     await eventually(async () => expect(await chrome.locator('.tab[aria-selected="true"]').getAttribute('data-id')).toBe('xero'));
@@ -128,11 +145,11 @@ describe('the window', () => {
     expect(await where(xero)).toBe('go.xero.com/');
   });
 
-  test('the View menu chooses tabs with the shortcuts 1 to 7', async () => {
+  test('the View menu chooses the first nine tabs with the shortcuts 1 to 9; the tenth is chosen from the menu or by clicking', async () => {
     await start();
     const items = await hub.app.evaluate(({ Menu }) => {
       const view = Menu.getApplicationMenu()?.items.find((item) => item.label === 'View');
-      return (view?.submenu?.items ?? []).slice(0, 7).map((item) => `${item.label} ${String(item.accelerator)}`);
+      return (view?.submenu?.items ?? []).slice(0, 10).map((item) => `${item.label} ${String(item.accelerator ?? 'no shortcut')}`);
     });
     expect(items).toEqual([
       'Dashboard CmdOrCtrl+1',
@@ -142,10 +159,37 @@ describe('the window', () => {
       'Stripe CmdOrCtrl+5',
       'Mail CmdOrCtrl+6',
       'Claude CmdOrCtrl+7',
+      'Gmail CmdOrCtrl+8',
+      'Calendar CmdOrCtrl+9',
+      // 0 is Actual Size, so there is no number left for the tenth tab.
+      'Drive no shortcut',
     ]);
     await hub.chooseFromViewMenu('Stripe');
     const chrome = await hub.chrome();
     await eventually(async () => expect(await chrome.locator('.tab[aria-selected="true"]').getAttribute('data-id')).toBe('stripe'));
+    await hub.chooseFromViewMenu('Drive');
+    await eventually(async () => expect(await chrome.locator('.tab[aria-selected="true"]').getAttribute('data-id')).toBe('drive'));
+  });
+
+  test('each tab shows the shortcut that chooses it, and a tab with none shows none', async () => {
+    await start();
+    const chrome = await hub.chrome();
+    const hints = await chrome.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('.tab')].map((tab) => `${tab.dataset.id ?? ''} ${tab.querySelector('kbd')?.textContent ?? 'none'}`),
+    );
+    const key = process.platform === 'darwin' ? '⌘' : 'Ctrl+';
+    expect(hints).toEqual([
+      `dashboard ${key}1`,
+      `website ${key}2`,
+      `admin ${key}3`,
+      `xero ${key}4`,
+      `stripe ${key}5`,
+      `mail ${key}6`,
+      `claude ${key}7`,
+      `gmail ${key}8`,
+      `calendar ${key}9`,
+      'drive none',
+    ]);
   });
 
   test('zooming changes the page on show and leaves the tab strip alone', async () => {
@@ -178,12 +222,16 @@ describe('the window', () => {
     }
     await start({ mails: crowded });
     await eventually(async () =>
-      expect(await hub.badges()).toEqual({ dashboard: '34', website: '', admin: '12', xero: '11', stripe: '11', mail: '99+', claude: '' }),
+      expect(await hub.badges()).toEqual({ ...NO_BADGES, dashboard: '34', admin: '12', xero: '11', stripe: '11', mail: '99+' }),
     );
     const chrome = await hub.chrome();
     const screen = await hub.screenWidth();
-    const widths = [1440, 1280, 1100, 1000, 900].filter((width) => width <= screen);
-    expect(widths).toContain(900);
+    // The narrowest is as narrow as the window lets itself be dragged.
+    const narrowest = await hub.narrowestWidth();
+    expect(narrowest).toBeGreaterThanOrEqual(900);
+    expect(narrowest).toBeLessThanOrEqual(1100);
+    const widths = [1440, 1280, 1100, narrowest].filter((width) => width <= screen);
+    expect(widths).toContain(narrowest);
 
     for (const width of widths) {
       await hub.resize(width, 700);
@@ -237,7 +285,7 @@ describe('what is waiting', () => {
   test('the counts on the tabs match the mailbox', async () => {
     await start({ mails: mailbox() });
     await eventually(async () =>
-      expect(await hub.badges()).toEqual({ dashboard: '5', website: '', admin: '3', xero: '1', stripe: '1', mail: '7', claude: '' }),
+      expect(await hub.badges()).toEqual({ ...NO_BADGES, dashboard: '5', admin: '3', xero: '1', stripe: '1', mail: '7' }),
     );
   });
 
@@ -299,7 +347,7 @@ describe('what is waiting', () => {
     expect(hub.fake.callsTo('mail.markRead').map((call) => call.params)).toEqual([{ ids: [2] }]);
     expect(hub.fake.callsTo('ui.focus').length).toBe(1);
     await eventually(async () =>
-      expect(await hub.badges()).toEqual({ dashboard: '4', website: '', admin: '2', xero: '1', stripe: '1', mail: '6', claude: '' }),
+      expect(await hub.badges()).toEqual({ ...NO_BADGES, dashboard: '4', admin: '2', xero: '1', stripe: '1', mail: '6' }),
     );
     expect(await dashboard.locator('#items-note').textContent()).toBe('');
   });
@@ -343,7 +391,7 @@ describe('what is waiting', () => {
         'Order SL-1001 | $104.50 · Jane Example',
         'Quote request | Jane Example · 2 items',
       ]), ONE_LOOK);
-    expect(await hub.badges()).toEqual({ dashboard: '5', website: '', admin: '4', xero: '1', stripe: '', mail: '7', claude: '' });
+    expect(await hub.badges()).toEqual({ ...NO_BADGES, dashboard: '5', admin: '4', xero: '1', mail: '7' });
   });
 
   test('with MailCraft closed the Dashboard says so, and starts watching by itself once MailCraft is running', async () => {
@@ -441,7 +489,7 @@ describe('the test order', () => {
     );
     expect(rows.length).toBe(3);
     await eventually(async () =>
-      expect(await hub.badges()).toEqual({ dashboard: '3', website: '', admin: '1', xero: '1', stripe: '1', mail: '', claude: '' }),
+      expect(await hub.badges()).toEqual({ ...NO_BADGES, dashboard: '3', admin: '1', xero: '1', stripe: '1' }),
     );
   });
 
@@ -526,6 +574,9 @@ describe('the site tabs', () => {
     expect(await where(await hub.openTab('xero'))).toBe('go.xero.com/');
     expect(await where(await hub.openTab('stripe'))).toBe('dashboard.stripe.com/');
     expect(await where(await hub.openTab('claude'))).toBe('claude.ai/');
+    expect(await where(await hub.openTab('gmail'))).toBe('mail.google.com/mail/u/0/');
+    expect(await where(await hub.openTab('calendar'))).toBe('calendar.google.com/calendar/u/0/r');
+    expect(await where(await hub.openTab('drive'))).toBe('drive.google.com/drive/u/0/my-drive');
   });
 
   test("a site's pages cannot reach the hub's controls; the hub's own pages can", async () => {
@@ -812,7 +863,162 @@ describe('the site tabs', () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(chrome.url()).toMatch(/\/chrome\.html$/);
-    expect(await chrome.locator('.tab').count()).toBe(7);
+    expect(await chrome.locator('.tab').count()).toBe(10);
+  });
+});
+
+describe('the Google tabs', () => {
+  const GMAIL = 'https://mail.google.com/mail/u/0/';
+  const GMAIL_SIGN_IN = `https://accounts.google.com/ServiceLogin?service=mail&continue=${encodeURIComponent(GMAIL)}`;
+  const SALES_PAGE = 'https://workspace.google.com/intl/en-US/gmail/';
+
+  test('Gmail, Calendar and Drive share one sign-in', async () => {
+    await start();
+    const gmail = await hub.openTab('gmail');
+    await gmail.evaluate(() => {
+      document.cookie = 'signed-in=yes; domain=google.com; path=/; max-age=3600; Secure';
+    });
+    expect(await (await hub.openTab('calendar')).evaluate(() => document.cookie)).toContain('signed-in=yes');
+    expect(await (await hub.openTab('drive')).evaluate(() => document.cookie)).toContain('signed-in=yes');
+  });
+
+  test('a Google tab tells Google what the hub really is, while the other tabs still look like an ordinary browser', async () => {
+    await start();
+    const gmail = await hub.openTab('gmail');
+    const said = await gmail.evaluate(() => navigator.userAgent);
+    // Google turns away a sign-in from anything that claims to be a browser it is not.
+    expect(said).toMatch(/Chrome\/\d+/);
+    expect(said).toMatch(/Electron\/\d+/);
+    expect((await hub.siteAgents()).filter((line) => line.startsWith(`${GMAIL} `))).toEqual([`${GMAIL} ${said}`]);
+
+    const xero = await hub.openTab('xero');
+    expect(await xero.evaluate(() => navigator.userAgent)).not.toMatch(/electron|slingin/i);
+    const sentToXero = (await hub.siteAgents()).filter((line) => line.startsWith('https://go.xero.com/ '));
+    expect(sentToXero).toHaveLength(1);
+    expect(sentToXero[0]).not.toMatch(/electron|slingin/i);
+  });
+
+  test('a window a Google tab opens is kept to Google’s own places like the tab', async () => {
+    await start();
+    const drive = await hub.openTab('drive');
+    await drive.evaluate(() => {
+      window.open('https://docs.google.com/document/d/made-up/edit', '_blank');
+    });
+    const popup = await hub.page((url) => url === 'https://docs.google.com/document/d/made-up/edit');
+    expect(await where(popup)).toBe('docs.google.com/document/d/made-up/edit');
+    await popup.evaluate(() => {
+      location.href = 'https://script.google.com/macros/s/somebody-elses/exec';
+    });
+    await eventually(async () => expect(await hub.opened()).toEqual(['https://script.google.com/macros/s/somebody-elses/exec']));
+    expect(popup.url()).toBe('https://docs.google.com/document/d/made-up/edit');
+  });
+
+  test('whatever a request in the Google sign-in says it is, it leaves saying what the hub really is; other sign-ins are left alone', async () => {
+    // A window a page opens takes the hub-wide, ordinary-browser words, not its tab's. The made-up
+    // sites cannot show what really leaves for the internet, so a small real server on this computer does.
+    const heard: string[] = [];
+    const server = createServer((request, response) => {
+      heard.push(`${request.url ?? ''} ${request.headers['user-agent'] ?? ''}`);
+      response.end('ok');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await start();
+      const gmail = await hub.openTab('gmail');
+      const inTab = await gmail.evaluate(() => navigator.userAgent);
+      const { port } = server.address() as AddressInfo;
+      await hub.app.evaluate(
+        async ({ session }, base) => {
+          for (const partition of ['persist:google', 'persist:xero']) {
+            await session.fromPartition(partition).fetch(`${base}/${partition}`, { headers: { 'User-Agent': 'OrdinaryBrowser/1.0' } });
+          }
+        },
+        `http://127.0.0.1:${port}`,
+      );
+      expect(heard).toEqual([`/persist:google ${inTab}`, '/persist:xero OrdinaryBrowser/1.0']);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  test('with nobody signed in, Google sends the tab to its sales pages; the tab shows Google’s sign-in page instead', async () => {
+    await start();
+    await hub.setRedirects({ [GMAIL]: SALES_PAGE });
+    const gmail = await hub.openTab('gmail');
+    await eventually(async () => expect(gmail.url()).toBe(GMAIL_SIGN_IN));
+    expect(await where(gmail)).toBe('accounts.google.com/ServiceLogin');
+    // The sales page is not handed to the normal browser either: it was never what the owner asked for.
+    expect(await hub.opened()).toEqual([]);
+    expect(await hub.siteRequests()).not.toContain(SALES_PAGE);
+  });
+
+  test('the same goes for a tab already open that Google turns away, as when the sign-in has run out', async () => {
+    await start();
+    const gmail = await hub.openTab('gmail');
+    expect(await where(gmail)).toBe('mail.google.com/mail/u/0/');
+    await gmail.evaluate((sales) => {
+      location.href = sales;
+    }, SALES_PAGE);
+    await eventually(async () => expect(gmail.url()).toBe(GMAIL_SIGN_IN));
+    expect(await hub.opened()).toEqual([]);
+  });
+
+  test('a sign-in passes through Google’s other sign-in places and ends in the tab, with nothing handed to the normal browser', async () => {
+    await start();
+    // The hops a real sign-in makes once the password is in: YouTube's and the Australian sign-in set their own cookies on the way back.
+    await hub.setRedirects({
+      'https://accounts.google.com/CheckCookie?continue=gmail': 'https://accounts.youtube.com/accounts/SetSID?next=au',
+      'https://accounts.youtube.com/accounts/SetSID?next=au': 'https://accounts.google.com.au/accounts/SetSID?next=gmail',
+      'https://accounts.google.com.au/accounts/SetSID?next=gmail': 'https://mail.google.com/accounts/SetOSID?next=inbox',
+      'https://mail.google.com/accounts/SetOSID?next=inbox': 'https://mail.google.com/mail/u/0/#inbox',
+    });
+    const gmail = await hub.openTab('gmail');
+    await gmail.evaluate(() => {
+      location.href = 'https://accounts.google.com/ServiceLogin?service=mail';
+    });
+    await eventually(async () => expect(await where(gmail)).toBe('accounts.google.com/ServiceLogin'));
+    await gmail.evaluate(() => {
+      location.href = 'https://accounts.google.com/CheckCookie?continue=gmail';
+    });
+    await eventually(async () => expect(gmail.url()).toBe('https://mail.google.com/mail/u/0/#inbox'));
+    expect(await where(gmail)).toBe('mail.google.com/mail/u/0/');
+    const asked = await hub.siteRequests();
+    expect(asked).toContain('https://accounts.youtube.com/accounts/SetSID?next=au');
+    expect(asked).toContain('https://accounts.google.com.au/accounts/SetSID?next=gmail');
+    expect(await hub.opened()).toEqual([]);
+  });
+
+  test('a sign-in page that itself leads to the sales pages is not gone round for ever', async () => {
+    await start();
+    await hub.setRedirects({ [GMAIL]: SALES_PAGE, [GMAIL_SIGN_IN]: SALES_PAGE });
+    await (await hub.chrome()).locator('.tab[data-id="gmail"]').click();
+    // After a few tries the hub stops, and the page Google insists on goes to the normal browser like any other site's.
+    await eventually(async () => expect(await hub.opened()).toEqual([SALES_PAGE]));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const tries = (await hub.siteRequests()).filter((url) => url === GMAIL_SIGN_IN).length;
+    expect(tries).toBeGreaterThanOrEqual(1);
+    expect(tries).toBeLessThanOrEqual(3);
+    expect(await hub.opened()).toEqual([]);
+  });
+
+  test('a page anyone could have written on Google’s sites opens in the normal browser, not in the tab', async () => {
+    await start();
+    const drive = await hub.openTab('drive');
+    await drive.evaluate(() => {
+      location.href = 'https://sites.google.com/view/somebody-elses-page';
+    });
+    await eventually(async () => expect(await hub.opened()).toEqual(['https://sites.google.com/view/somebody-elses-page']));
+    expect(await where(drive)).toBe('drive.google.com/drive/u/0/my-drive');
+  });
+
+  test('a link in an email opens in the normal browser', async () => {
+    await start();
+    const gmail = await hub.openTab('gmail');
+    await gmail.evaluate(() => {
+      window.open('https://www.google.com/url?q=https://supplier.example/quote', '_blank');
+    });
+    await eventually(async () => expect(await hub.opened()).toEqual(['https://www.google.com/url?q=https://supplier.example/quote']));
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
   });
 });
 
@@ -966,6 +1172,35 @@ describe('windows a page opens', () => {
     });
     await eventually(async () => expect(await hub.opened()).toEqual(['https://elsewhere.example/help']));
     await eventually(async () => expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 }));
+  });
+
+  test('nor does a window opened empty and then sent to another site, as a sign-in with another company starts', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      const opened = window.open('', '_blank');
+      setTimeout(() => {
+        if (opened) opened.location.href = 'https://elsewhere.example/sign-in';
+      }, 300);
+    });
+    await eventually(async () => expect(await hub.opened()).toEqual(['https://elsewhere.example/sign-in']));
+    await eventually(async () => expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 }));
+  });
+
+  test('a window the page has written something into stays open when it is then sent to another site', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.evaluate(() => {
+      const opened = window.open('', '_blank');
+      if (!opened) return;
+      opened.document.body.innerHTML = '<h1 id="made">Invoice preview</h1>';
+      setTimeout(() => {
+        opened.location.href = 'https://elsewhere.example/help';
+      }, 300);
+    });
+    await eventually(async () => expect(await hub.opened()).toEqual(['https://elsewhere.example/help']));
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 1 });
   });
 
   test('a new window that only started a download does not stay open and empty', async () => {

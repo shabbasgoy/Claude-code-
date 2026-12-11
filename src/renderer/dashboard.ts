@@ -17,6 +17,9 @@ const DESCRIPTIONS: Record<string, string> = {
   stripe: 'Payments',
   mail: 'MailCraft, your mail program',
   claude: 'Ask Claude for help',
+  gmail: 'Google Workspace email',
+  calendar: 'Meetings and reminders',
+  drive: 'Files, Docs and Sheets',
 };
 
 const KIND_LABELS: Record<NoticeItem['kind'], string> = {

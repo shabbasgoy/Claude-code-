@@ -151,6 +151,19 @@ export const UNSAVED_CHANGES_PROBE = `(() => {
   }
 })()`;
 
+/**
+ * Run inside a window a page opened empty, this says whether there is still nothing in it. A window
+ * that cannot be looked at is taken to have something in it, so it is never closed by mistake.
+ */
+export const EMPTY_PAGE_PROBE = `(() => {
+  try {
+    const body = document.body;
+    return body === null || (body.childElementCount === 0 && (body.textContent || '').trim() === '');
+  } catch {
+    return false;
+  }
+})()`;
+
 /** The things done to a page that count as using it: a click, a tap, a key. Moving over it or scrolling it does not. */
 const TOUCHES: ReadonlySet<string> = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'char', 'touchStart', 'gestureTap', 'pointerDown']);
 

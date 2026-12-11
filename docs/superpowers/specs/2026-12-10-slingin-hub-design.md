@@ -204,6 +204,10 @@ next, then the dashboard's order list.
 | Xero | go.xero.com, the real site |
 | Stripe | dashboard.stripe.com, the real site |
 | Mail | Brings MailCraft to the front (6.3) |
+| Claude | claude.ai, the real site |
+| Gmail | mail.google.com, the real site (6.2.1) |
+| Calendar | calendar.google.com, the real site (6.2.1) |
+| Drive | drive.google.com, the real site (6.2.1) |
 
 - Each site tab keeps its own sign-in between runs.
 - All tabs stay loaded, so switching is instant and nothing is lost in a
@@ -217,7 +221,11 @@ next, then the dashboard's order list.
   another site inside the page may not, nor may it put an empty page of its
   own into one that is already open, because a hub window has no address bar
   to show whose page it is. A new window that never showed anything (it only
-  started a download, or led to another site) is closed.
+  started a download, or led to another site, or was opened empty and then
+  sent to another site with nothing written into it) is closed.
+- The first nine tabs are chosen with ⌘1 to ⌘9. The tenth has no number:
+  ⌘0 is Actual Size. With ten tabs the window is at least 1024 wide, the
+  narrowest at which every tab's name and count still show in full.
 - Sites may copy to the clipboard and go full screen. Every other permission
   (camera, microphone, location, notifications and the rest) is refused, both
   when a page asks and when it only looks to see what it may use.
@@ -238,9 +246,66 @@ next, then the dashboard's order list.
 - The five buttons beside the tabs are the only things the tab strip can ask
   for. Anything else it sends is ignored, not treated as one of them.
 - Risk: sites can refuse sign-in from an embedded browser (Google sign-in
-  does). The owner signs in to Stripe with a password. If Xero or Stripe
-  refuses, that tab falls back to a button that opens the site in the normal
-  browser. The builder checks both sign-ins early, before building on them.
+  can; see 6.2.1). The owner signs in to Stripe with a password. If Xero or
+  Stripe refuses, that tab falls back to a button that opens the site in the
+  normal browser. The builder checks both sign-ins early, before building on
+  them.
+
+#### 6.2.1 Google Workspace tabs (built, sign-in not yet tried by the owner)
+
+The owner asked for Google Workspace in the hub, "everything for my business
+in one spot". Call: three tabs, Gmail, Calendar and Drive, which share one
+sign-in (one store, `persist:google`). Docs, Sheets and Slides open from
+Drive in windows of their own.
+
+- Where the tabs may go is a list of named places, never all of google.com:
+  the three apps, docs.google.com, drive.usercontent.google.com (files
+  fetched from Drive's preview), Google's sign-in pages and the places a
+  sign-in passes through on its way back (accounts.youtube.com,
+  accounts.google.com.au, myaccount.google.com, gds.google.com), and
+  ogs.google.com (the account menu and the grid of apps). Reason: anyone can
+  publish a page on sites.google.com or script.google.com, and a hub window
+  has no address bar to show whose page it is. Everything else, including
+  the links in emails, opens in the normal browser.
+- Call: these tabs tell Google what the hub really is. Every other tab sends
+  what Chrome itself sends, because some sites turn away anything that names
+  itself as an embedded program. Google is the other way round: its rules
+  forbid presenting another browser's name on its sign-in pages, and public
+  reports from 2026 say a tidied, Chrome-looking name from an Electron
+  program is refused ("Couldn't sign you in. This browser or app may not be
+  secure") while Electron's own name is accepted. So the Google store keeps
+  Electron's own words. A window a page opens takes the hub-wide words (the
+  plain ones) whatever its store says, so for this store the words are also
+  set on every request as it leaves. Inside such a window the page's own
+  script still reads the plain words; only what is sent can be put right.
+- Not done, on purpose: if Google refuses the honest name, the hub does not
+  fall back to pretending to be Chrome. The answer is the button that opens
+  the tab's site in the normal browser.
+- With nobody signed in (and at times when a sign-in has run out), Google
+  sends Gmail, Calendar and Drive to its sales pages on workspace.google.com,
+  which is not one of the tab's places. Left alone, the tab would stay blank
+  and the sales page would open in the normal browser. The tab is shown
+  Google's sign-in page for that app instead, which leads back to the tab
+  once signed in. At most three times in ten seconds for a tab; after that
+  the address is treated like any other site's, so a sign-in page that
+  itself led back to the sales pages cannot go round for ever.
+- Will not work inside the hub, and why: Google Meet (camera and microphone
+  are refused; a Meet link opens in the normal browser); Gmail's and
+  Calendar's own notifications (refused, like every site's); Edit › Paste in
+  the Docs menus (reading the clipboard is refused; ⌘V works); passkeys,
+  Touch ID and security keys at sign-in (they need an app signed with an
+  Apple developer certificate; "Try another way" leads to the password or
+  the phone prompt).
+- Not known until the owner signs in on their own Mac: whether Google
+  accepts the sign-in at all; whether a 2-step prompt passes through a place
+  that is not on the list (it would open in the normal browser and the tab
+  would wait; the fix is to add that place); and whether a Gmail attachment
+  downloads inside the tab (its address is on a googleusercontent.com host,
+  which is deliberately not a place a page may be shown from). First things
+  to try, in order: sign in to the business account in the Gmail tab; open
+  the Calendar and Drive tabs and see they are signed in; open a document
+  from Drive; download an attachment from an email; quit the hub, open it
+  again and see the tabs are still signed in.
 
 ### 6.3 MailCraft
 
@@ -640,7 +705,8 @@ Done so far (2026-12-10):
   out of sight can be slow to answer there, and before this change the hub
   asked every open page.) Off the Mac, the window's close button asks pop-up
   windows too.
-- The built hub is driven through 77 scenarios by `npm run test:app`, on
+- The built hub is driven through its scenarios by `npm run test:app` (105 at
+  the last count, with the Google tabs), on
   Linux and on a Mac (one runs only on a Mac, two only off it): the window
   and tab strip at every width, the waiting list and counts against a
   stand-in for MailCraft, the

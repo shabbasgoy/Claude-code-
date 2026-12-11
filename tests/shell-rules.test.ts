@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+  EMPTY_PAGE_PROBE,
   LEAVE,
   MAX_POPUPS,
   PageBallot,
@@ -354,5 +355,33 @@ describe('TouchedPages', () => {
     touched.loaded(page);
     touched.input(page, 'mouseDown');
     expect(touched.has(page)).toBe(true);
+  });
+});
+
+describe('EMPTY_PAGE_PROBE', () => {
+  /** Runs the probe the way a page would, against a stand-in for the page's document. */
+  const probe = (document: unknown): unknown => new Function('document', `return ${EMPTY_PAGE_PROBE};`)(document);
+  const body = (childElementCount: number, textContent: string): unknown => ({ body: { childElementCount, textContent } });
+
+  test('a window with nothing in it is empty', () => {
+    expect(probe(body(0, ''))).toBe(true);
+    expect(probe(body(0, ' \n\t'))).toBe(true);
+  });
+  test('so is one whose page has not even got a body yet', () => {
+    expect(probe({ body: null })).toBe(true);
+  });
+  test('a window something was drawn in is not', () => {
+    expect(probe(body(1, ''))).toBe(false);
+  });
+  test('nor is one with only words in it', () => {
+    expect(probe(body(0, 'Loading your report…'))).toBe(false);
+  });
+  test('a page that cannot be looked at is taken to have something in it, so it is never closed by mistake', () => {
+    const awkward = {
+      get body(): never {
+        throw new Error('no');
+      },
+    };
+    expect(probe(awkward)).toBe(false);
   });
 });

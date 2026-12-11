@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { decideNavigation, decidePopup, hostBelongsTo, originBelongsTo } from '../src/main/navigation';
+import { decideNavigation, decidePopup, hostBelongsTo, originBelongsTo, signInInstead } from '../src/main/navigation';
 
 const xero = { hosts: ['xero.com'] };
 
@@ -103,5 +103,31 @@ describe('originBelongsTo', () => {
     expect(originBelongsTo(xero, 'null')).toBe(false);
     expect(originBelongsTo(xero, '')).toBe(false);
     expect(originBelongsTo(xero, 'file://')).toBe(false);
+  });
+});
+
+describe('signInInstead', () => {
+  const tab = { signedOut: { awayTo: ['sales.example'], signIn: 'https://accounts.example/sign-in?continue=app' } };
+
+  test('an address on the site\u2019s sales pages is swapped for the sign-in page', () => {
+    expect(signInInstead(tab, 'https://sales.example/products/mail/')).toBe('https://accounts.example/sign-in?continue=app');
+  });
+  test('so is one on a part of them', () => {
+    expect(signInInstead(tab, 'https://www.sales.example/')).toBe('https://accounts.example/sign-in?continue=app');
+  });
+  test('any other address is left alone', () => {
+    expect(signInInstead(tab, 'https://elsewhere.example/')).toBeUndefined();
+    expect(signInInstead(tab, 'https://notsales.example/')).toBeUndefined();
+    expect(signInInstead(tab, 'https://sales.example.elsewhere.example/')).toBeUndefined();
+  });
+  test('a sales page that is not encrypted is not taken for the site\u2019s own', () => {
+    expect(signInInstead(tab, 'http://sales.example/')).toBeUndefined();
+  });
+  test('something that is not an address is left alone', () => {
+    expect(signInInstead(tab, 'not an address')).toBeUndefined();
+    expect(signInInstead(tab, '')).toBeUndefined();
+  });
+  test('a tab with no such detour never has one', () => {
+    expect(signInInstead({}, 'https://sales.example/')).toBeUndefined();
   });
 });

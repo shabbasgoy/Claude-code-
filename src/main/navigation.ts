@@ -72,3 +72,28 @@ export function decidePopup(service: ServiceHosts, url: string): PopupDecision {
       return 'block';
   }
 }
+
+/** Where a tab is sent when its site turns a signed-out visitor away to pages that are not the tab's own. */
+export interface SignedOut {
+  /** Where the site sends such a visitor: its sales pages, say. Subdomains are included. */
+  awayTo: readonly string[];
+  /** The site's own sign-in page, which leads back to the tab once signed in. */
+  signIn: string;
+}
+
+/**
+ * The sign-in page a tab should show instead of an address its site is sending it to, or undefined
+ * when the address is not one of those. Without this the sales page would open in the normal browser
+ * and the tab would be left blank, with no way to sign in from inside the hub.
+ */
+export function signInInstead(tab: { signedOut?: SignedOut }, url: string): string | undefined {
+  if (!tab.signedOut) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== 'https:' || !hostBelongsTo(parsed.hostname, tab.signedOut.awayTo)) return undefined;
+  return tab.signedOut.signIn;
+}

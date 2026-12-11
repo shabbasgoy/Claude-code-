@@ -21,6 +21,7 @@ import {
   APP_NAME,
   CHANNELS,
   isNavAction,
+  shortcutDigit,
   type HubState,
   type MailcraftStatus,
   type NavAction,
@@ -39,7 +40,7 @@ import {
   settingsDir,
   startOnce,
 } from './mailcraft';
-import { decideNavigation, decidePopup, originBelongsTo, type ServiceHosts } from './navigation';
+import { decideNavigation, decidePopup, originBelongsTo, signInInstead, type ServiceHosts } from './navigation';
 import { AlertCentre } from './notify/alert-centre';
 import { sendersFrom } from './notify/classify';
 import { openMessage, readMailbox, type Ask } from './notify/mail-watch';
@@ -52,6 +53,7 @@ import {
   QuitIntent,
   PageBallot,
   TouchedPages,
+  EMPTY_PAGE_PROBE,
   UNSAVED_CHANGES_PROBE,
   agreeToClose,
   closeAction,
@@ -68,8 +70,8 @@ import {
   type PageAnswer,
 } from './shell-rules';
 import { singleFlight } from './single-flight';
-import { TABS, layout, tabById, type SiteTab, type Tab } from './tabs';
-import { plainUserAgent } from './user-agent';
+import { TABS, layout, signInStores, tabById, type SiteTab, type Tab } from './tabs';
+import { agentFor } from './user-agent';
 
 const CHROME_HEIGHT = 48;
 const PRELOAD = path.join(__dirname, 'preload.js');
@@ -112,6 +114,10 @@ const FRAME_ANSWER_MS = 1000;
 const failedAddress = new Map<string, string>();
 /** The pages the owner has typed or clicked in since they loaded; only these are asked before they are closed. */
 const touched = new TouchedPages<WebContents>();
+/** What Electron itself says the hub is, kept from before it is tidied for the tabs that must look like an ordinary browser. */
+const ELECTRONS_OWN_AGENT = app.userAgentFallback;
+/** How many times in ten seconds a tab is shown its site's sign-in page in place of somewhere the site sent it. */
+const SIGN_IN_TRIES = 3;
 /** A page may hand at most this many addresses to the normal browser in ten seconds. */
 const mayOpenOutside = openGate(5, 10_000);
 /** A page that closes itself has its tab opened again, but not for ever: a page that closes as soon as it loads would go round and round. */
@@ -269,16 +275,42 @@ function callOffClosing(): void {
 
 /** Closes a window a page opened if nothing was ever shown in it: it only started a download, or only led to another site. */
 function closeIfEmpty(contents: WebContents): void {
-  if (contents.isDestroyed() || contents.getURL() !== '') return;
-  popupOf(contents)?.close();
+  if (contents.isDestroyed()) return;
+  const popup = popupOf(contents);
+  if (!popup) return;
+  const url = contents.getURL();
+  if (url === '') {
+    popup.close();
+    return;
+  }
+  // A window opened empty has an address, of a sort. It may hold a preview its opener wrote into it,
+  // so it is only closed when there is nothing in it.
+  if (url !== 'about:blank') return;
+  void contents.executeJavaScript(EMPTY_PAGE_PROBE).then(
+    (empty) => {
+      if (empty === true && !popup.isDestroyed() && contents.getURL() === 'about:blank') popup.close();
+    },
+    () => undefined,
+  );
 }
 
-/** Keeps a signed-in tab, and any window it opens, on its own service. */
-function guard(contents: WebContents, service: ServiceHosts): void {
+/**
+ * Keeps a signed-in tab, and any window it opens, on its own service. `signInFor`, given for a tab
+ * whose site turns signed-out visitors away, names the sign-in page to show in place of an address.
+ */
+function guard(contents: WebContents, service: ServiceHosts, signInFor?: (url: string) => string | undefined): void {
   const check = (event: { preventDefault(): void }, url: string): void => {
     const decision = decideNavigation(service, url);
     if (decision === 'stay') return;
     event.preventDefault();
+    const signIn = decision === 'external' ? signInFor?.(url) : undefined;
+    if (signIn !== undefined) {
+      // Not from inside the event that has just been called off: a moment later.
+      setImmediate(() => {
+        if (!contents.isDestroyed()) void contents.loadURL(signIn);
+      });
+      return;
+    }
     if (decision === 'external') openOutside(url);
     closeIfEmpty(contents);
   };
@@ -327,9 +359,17 @@ function guard(contents: WebContents, service: ServiceHosts): void {
   });
 }
 
-function prepareSession(partition: string): void {
+function prepareSession(partition: string, identity: 'plain' | 'own'): void {
   const ses = session.fromPartition(partition);
-  ses.setUserAgent(plainUserAgent(ses.getUserAgent()));
+  const agent = agentFor(identity, ELECTRONS_OWN_AGENT);
+  ses.setUserAgent(agent);
+  // A window a page opens does not take its session's words but the hub-wide ones, which are the plain
+  // ones. Where the tabs say what the hub really is, every request is therefore made to say so as it leaves.
+  if (identity === 'own') {
+    ses.webRequest.onBeforeSendHeaders((details, callback) => {
+      callback({ requestHeaders: { ...details.requestHeaders, 'User-Agent': agent } });
+    });
+  }
   ses.setPermissionRequestHandler((_contents, permission, callback) => callback(siteMayUse(permission)));
   // Without this, Electron answers "yes" whenever a page only looks to see what it may use,
   // and a site could then show notifications in the hub's name without ever asking.
@@ -345,7 +385,12 @@ function createSitePage(tab: SiteTab): WebContentsView {
     webPreferences: { partition: tab.partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
   const contents = view.webContents;
-  guard(contents, tab);
+  // A sign-in page that itself led back to where the site sends signed-out visitors would go round for ever.
+  const maySignIn = openGate(SIGN_IN_TRIES, 10_000);
+  guard(contents, tab, (url) => {
+    const signIn = signInInstead(tab, url);
+    return signIn !== undefined && maySignIn(Date.now()) ? signIn : undefined;
+  });
   contents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
     if (!callsForErrorPage(code, isMainFrame, url)) return;
     failedAddress.set(tab.id, url || tab.url);
@@ -673,11 +718,10 @@ const testNotifications = new Set<Notification>();
 
 function buildMenu(): void {
   const mac = process.platform === 'darwin';
-  const tabItems: MenuItemConstructorOptions[] = TABS.map((tab, index) => ({
-    label: tab.label,
-    accelerator: `CmdOrCtrl+${index + 1}`,
-    click: () => revealHub(tab.id),
-  }));
+  const tabItems: MenuItemConstructorOptions[] = TABS.map((tab, index) => {
+    const digit = shortcutDigit(index);
+    return { label: tab.label, ...(digit ? { accelerator: `CmdOrCtrl+${digit}` } : {}), click: () => revealHub(tab.id) };
+  });
   // The shortcuts below act on the hub's tabs, so they do nothing while a pop-up window is in front.
   const inHub =
     (action: () => void) =>
@@ -745,7 +789,7 @@ function createWindow(): void {
   window = new BaseWindow({
     width: 1440,
     height: 920,
-    minWidth: 900,
+    minWidth: 1024,
     minHeight: 600,
     title: APP_NAME,
     backgroundColor: '#14161a',
@@ -799,7 +843,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.setName(APP_NAME);
   // The default for every window, including the ones pages open, which a session's own setting does not reach.
-  app.userAgentFallback = plainUserAgent(app.userAgentFallback);
+  app.userAgentFallback = agentFor('plain', ELECTRONS_OWN_AGENT);
   app.on('second-instance', () => revealHub(activeId));
   app.on('before-quit', (event) => {
     // Quitting closes every tab and pop-up. They are all asked first, before any page or window is
@@ -828,7 +872,7 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.handle(CHANNELS.runTestOrder, (event) => (fromOwnPage(event.sender) ? runPractice() : undefined));
 
   void app.whenReady().then(() => {
-    for (const tab of TABS) if (tab.kind === 'site') prepareSession(tab.partition);
+    for (const store of signInStores()) prepareSession(store.partition, store.identity);
     // An installed app carries its own icon; run from source, the Dock would show Electron's.
     if (process.platform === 'darwin' && !app.isPackaged) app.dock?.setIcon(path.join(__dirname, 'icon.png'));
     buildMenu();

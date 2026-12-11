@@ -1,4 +1,4 @@
-import { badgeText, type HubState, type NavAction } from '../shared';
+import { badgeText, shortcutDigit, type HubState, type NavAction } from '../shared';
 
 const tabsEl = document.getElementById('tabs') as HTMLDivElement;
 const buttons: Record<NavAction, HTMLButtonElement> = {
@@ -40,9 +40,14 @@ function render(state: HubState): void {
         const badge = document.createElement('span');
         badge.className = 'badge';
         badge.hidden = true;
-        const hint = document.createElement('kbd');
-        hint.textContent = `${shortcutKey}${index + 1}`;
-        button.append(label, badge, hint);
+        button.append(label, badge);
+        // Only the first nine tabs have a number key.
+        const digit = shortcutDigit(index);
+        if (digit) {
+          const hint = document.createElement('kbd');
+          hint.textContent = `${shortcutKey}${digit}`;
+          button.append(hint);
+        }
         button.addEventListener('click', () => window.hub.select(tab.id));
         return button;
       }),

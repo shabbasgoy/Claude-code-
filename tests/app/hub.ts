@@ -39,6 +39,7 @@ interface TestGlobals {
   __unreachable: string[];
   __leadingOff: string[];
   __slowToAnswer: string[];
+  __redirects: Record<string, string>;
 }
 
 export interface HubOptions {
@@ -256,6 +257,25 @@ export class Hub {
   }
 
   /**
+   * Makes each of these addresses, exactly as written, send the browser on to the address beside it:
+   * the hops of a sign-in, or a site turning a signed-out visitor away.
+   */
+  async setRedirects(onward: Record<string, string>): Promise<void> {
+    await this.app.evaluate((_electron, value) => {
+      (globalThis as unknown as TestGlobals).__redirects = value;
+    }, onward);
+  }
+
+  /** The narrowest the hub's window lets itself be made. */
+  narrowestWidth(): Promise<number> {
+    return this.app.evaluate(({ BaseWindow, BrowserWindow }) => {
+      const popups = new Set<unknown>(BrowserWindow.getAllWindows());
+      const hub = BaseWindow.getAllWindows().find((candidate) => !popups.has(candidate));
+      return hub?.getMinimumSize()[0] ?? 0;
+    });
+  }
+
+  /**
    * Makes pages whose addresses start with any of these take a minute over being told they are about
    * to close, as a page that does a lot of tidying up at that moment would.
    */
@@ -464,6 +484,7 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     globals.__unreachable = [];
     globals.__leadingOff = [];
     globals.__slowToAnswer = [];
+    globals.__redirects = {};
     shell.openExternal = (url: string) => {
       globals.__opened.push(url);
       return Promise.resolve();
@@ -486,6 +507,8 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
         if (globals.__leadingOff.some((prefix) => request.url.startsWith(prefix))) {
           return new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } });
         }
+        const onward = globals.__redirects[request.url];
+        if (onward) return new Response(null, { status: 302, headers: { location: onward } });
         const { host, pathname } = new URL(request.url);
         // Two kinds of made-up address that never show a page: a file the site sends, and one that leads off to another site.
         if (pathname.endsWith('.csv')) {
