@@ -128,12 +128,25 @@ function failedSenderCheck(message: unknown): boolean {
 }
 
 /**
+ * Whether the answer carries the mail server's own word on the sender: a failed check, or the
+ * server's results as MailCraft read them from the email's headers. Without either, MailCraft may
+ * only have what the server's list said of the email, and its headers are still to come.
+ */
+function hasServerVerdict(message: unknown): boolean {
+  return failedSenderCheck(message) || (isObject(message) && isObject(message.authentication));
+}
+
+/**
  * Looks at the mailbox through MailCraft's control port: how much mail is
  * unread, and which unread messages are ones the hub counts. Only reads; the
  * owner's window, folder and selection are left as they are.
  *
  * `checked` remembers, by item key, whether an item's sender failed the mail
- * server's checks, so each message is fetched for that once and not on every look.
+ * server's checks, so a message is not fetched for that on every look. A failed
+ * check is remembered at once. "Nothing wrong" is remembered only when the answer
+ * carries the mail server's results: MailCraft lists an email of a Microsoft,
+ * Exchange or JMAP account before it has the email's headers, and until they
+ * arrive it has no failed check to report, so such an item is asked about again.
  */
 export async function readMailbox(
   ask: Ask,
@@ -143,6 +156,12 @@ export async function readMailbox(
   const found = await inboxesInFull(ask);
   const items = new Map<string, HubItem>();
   const looked = new Set<number>();
+  /** Items MailCraft gave no server verdict for in this look: they are asked about again at the next one. */
+  const unsettled = new Set<string>();
+  const note = (key: string, message: unknown): void => {
+    checked.set(key, failedSenderCheck(message));
+    if (!hasServerVerdict(message)) unsettled.add(key);
+  };
 
   const consider = (mail: MailSummary | null, fetched?: unknown): void => {
     if (!mail || looked.has(mail.id)) return;
@@ -151,7 +170,7 @@ export async function readMailbox(
     const item = classifyMessage(mail, senders);
     if (!item) return;
     // A message fetched whole already carries the verdict on its sender.
-    if (fetched !== undefined && !checked.has(item.key)) checked.set(item.key, failedSenderCheck(fetched));
+    if (fetched !== undefined && !checked.has(item.key)) note(item.key, fetched);
     items.set(item.key, item);
   };
 
@@ -183,23 +202,53 @@ export async function readMailbox(
 
   for (const item of items.values()) {
     if (!checked.has(item.key) && item.mailId !== undefined) {
-      checked.set(item.key, failedSenderCheck(await ask('mail.get', { id: item.mailId })));
+      note(item.key, await ask('mail.get', { id: item.mailId }));
     }
     if (checked.get(item.key)) item.unverified = true;
   }
   for (const key of [...checked.keys()]) {
-    if (!items.has(key)) checked.delete(key);
+    // "No warning" is only kept once the mail server's results are in; until then it may just be too early to say.
+    if (!items.has(key) || unsettled.has(key)) checked.delete(key);
   }
 
   return { items: [...items.values()], unreadMail: found.reduce((sum, inbox) => sum + inbox.unread, 0) };
 }
 
 /**
+ * What stands where MailCraft would show an email, or over it, going by what `ui.inspect` says of
+ * its window; null when nothing does. An answer that cannot be read counts as something in the way.
+ */
+function inTheWay(showing: unknown): string | null {
+  const unreadable = 'MailCraft did not say what its window is showing';
+  if (!isObject(showing)) return unreadable;
+  const { view, beingWritten, dialog, agentQuestion } = showing;
+  if (!isObject(view) || typeof view.readingPane !== 'string' || !Array.isArray(beingWritten)) return unreadable;
+  if (beingWritten.some((message) => isObject(message) && message.pane === true)) {
+    return 'A message is being written where MailCraft would show the email. Finish it or close it there, then press Open again';
+  }
+  if (view.readingPane === 'off') return 'The reading pane is switched off in MailCraft. Switch it on there, then press Open again';
+  if (dialog !== null && dialog !== undefined) return 'A dialog is open in MailCraft. Close it there, then press Open again';
+  if (agentQuestion !== null && agentQuestion !== undefined) {
+    return 'MailCraft is waiting for the answer to a question. Answer it there, then press Open again';
+  }
+  return null;
+}
+
+/**
  * Shows a message in MailCraft and marks it read. Once that has worked the
  * email counts as opened: failing to bring MailCraft's window forward
  * afterwards is reported, not treated as a failed open.
+ *
+ * MailCraft marks an email read as it is selected, whatever its window is showing at that moment,
+ * and selecting leaves the Calendar, People, Tasks and the File view where they are. So the window
+ * is looked at and put on Mail first: anything that fails before the email is selected leaves it
+ * unread, and still waiting.
  */
 export async function openMessage(ask: Ask, mailId: number): Promise<{ raised: boolean }> {
+  const blocked = inTheWay(await ask('ui.inspect', {}));
+  if (blocked) throw new Error(blocked);
+  await ask('ui.backstage', { value: false });
+  await ask('view.mail', {});
   await ask('mail.select', { id: mailId, elsewhere: true });
   await ask('mail.markRead', { ids: [mailId] });
   try {

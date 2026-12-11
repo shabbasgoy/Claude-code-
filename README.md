@@ -150,6 +150,11 @@ sends out, are not counted.
 - **Admin, Stripe and Xero tabs**: how many of that kind are waiting.
 - Every number goes down when you press Open on an item, or read its email in
   MailCraft.
+- Open shows the email in MailCraft whatever MailCraft was showing (its
+  Calendar, People, Tasks or File view). If something is in the way there (a
+  message you are part-way through writing in the reading pane, the reading
+  pane switched off, an open dialog), the hub says so and the item stays on
+  the list, unread, until you press Open again.
 - **Mail tab**: how many unread messages are in the inbox, of any kind.
 - **Notifications**: one banner per new item, kept in Notification Centre.
   Clicking it brings the hub forward on the Dashboard. When the hub starts with

@@ -97,9 +97,12 @@ describe('the stand-in mail program', () => {
     expect(list.messages.map((message) => message.id)).toEqual([1, 3, 5]);
   });
 
-  test('opening a message selects it, marks it read and raises the window', async () => {
+  test('opening a message looks at the window, puts Mail in front, selects it, marks it read and raises the window', async () => {
     await expect(openMessage(ask, 1)).resolves.toEqual({ raised: true });
     expect(fake.calls.map((call) => [call.method, call.params])).toEqual([
+      ['ui.inspect', {}],
+      ['ui.backstage', { value: false }],
+      ['view.mail', {}],
       ['mail.select', { id: 1, elsewhere: true }],
       ['mail.markRead', { ids: [1] }],
       ['ui.focus', {}],

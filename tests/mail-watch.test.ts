@@ -169,10 +169,14 @@ describe('readMailbox', () => {
     ]);
   });
 
-  test('checks each item’s sender once, not on every look', async () => {
+  /** The mail server's own results, which MailCraft reads from an email's headers once it has them. */
+  const SERVER_SAYS_FINE = { spf: 'pass', dkim: 'pass', dmarc: 'pass' };
+  const FAILED = [{ kind: 'failedCheck', level: 'warning', method: 'dmarc' }];
+
+  test('checks a sender once the mail server’s results are in, not on every look', async () => {
     const { ask, calls } = fakeMailcraft({
       ...oneInbox([row(41, 'Quote request: Jane Example (2 items)')]),
-      messages: { 41: { ...row(41, 'Quote request: Jane Example (2 items)'), warnings: [] } },
+      messages: { 41: { ...row(41, 'Quote request: Jane Example (2 items)'), warnings: [], authentication: SERVER_SAYS_FINE } },
     });
     const checked = new Map<string, boolean>();
     await readMailbox(ask, SENDERS, checked);
@@ -180,10 +184,57 @@ describe('readMailbox', () => {
     expect(calls.filter((call) => call.method === 'mail.get')).toHaveLength(1);
   });
 
+  test('checks a sender that failed once, not on every look', async () => {
+    const order = row(41, 'NEW ORDER SL-1000 — $110.00 — John Sample');
+    const { ask, calls } = fakeMailcraft({ ...oneInbox([order]), messages: { 41: { ...order, warnings: FAILED } } });
+    const checked = new Map<string, boolean>();
+    await readMailbox(ask, SENDERS, checked);
+    const again = await readMailbox(ask, SENDERS, checked);
+    expect(again.items[0]?.unverified).toBe(true);
+    expect(calls.filter((call) => call.method === 'mail.get')).toHaveLength(1);
+  });
+
+  test('asks again about a sender that looked fine while MailCraft had only the listing of the email', async () => {
+    // MailCraft lists an email of a Microsoft, Exchange or JMAP account before it has the email's
+    // headers, and until then it has no failed check to report.
+    const quote = row(41, 'Quote request: Jane Example (2 items)');
+    const checked = new Map<string, boolean>();
+    const listedOnly = fakeMailcraft({ ...oneInbox([quote]), messages: { 41: { ...quote, warnings: [{ kind: 'external', level: 'tag' }] } } });
+    expect((await readMailbox(listedOnly.ask, SENDERS, checked)).items[0]?.unverified).toBeUndefined();
+    // Next look: the whole email has come down, and the server's verdict with it.
+    const whole = fakeMailcraft({ ...oneInbox([quote]), messages: { 41: { ...quote, warnings: [...FAILED, { kind: 'external', level: 'tag' }] } } });
+    expect((await readMailbox(whole.ask, SENDERS, checked)).items[0]?.unverified).toBe(true);
+  });
+
+  test('asks again about an email found inside a conversation that had no results from the mail server yet', async () => {
+    const top = row(42, 'Quote request: Jane Example (2 items)', { conversation: [42, 41] });
+    const inside = row(41, 'NEW ORDER SL-1000 — $110.00 — John Sample');
+    const checked = new Map<string, boolean>();
+    const settled = { 42: { ...top, warnings: [], authentication: SERVER_SAYS_FINE } };
+    const listedOnly = fakeMailcraft({ ...oneInbox([top]), messages: { ...settled, 41: { ...inside, warnings: [] } } });
+    const first = await readMailbox(listedOnly.ask, SENDERS, checked);
+    expect(first.items.find((item) => item.mailId === 41)?.unverified).toBeUndefined();
+    const whole = fakeMailcraft({ ...oneInbox([top]), messages: { ...settled, 41: { ...inside, warnings: FAILED } } });
+    const second = await readMailbox(whole.ask, SENDERS, checked);
+    expect(second.items.find((item) => item.mailId === 41)?.unverified).toBe(true);
+  });
+
+  test('keeps asking, once in each look, while MailCraft has no results from the mail server', async () => {
+    const { ask, calls } = fakeMailcraft({
+      ...oneInbox([row(41, 'Quote request: Jane Example (2 items)')]),
+      messages: { 41: { ...row(41, 'Quote request: Jane Example (2 items)'), warnings: [] } },
+    });
+    const checked = new Map<string, boolean>();
+    await readMailbox(ask, SENDERS, checked);
+    expect(calls.filter((call) => call.method === 'mail.get')).toHaveLength(1);
+    await readMailbox(ask, SENDERS, checked);
+    expect(calls.filter((call) => call.method === 'mail.get')).toHaveLength(2);
+  });
+
   test('forgets the check for an item that is no longer unread', async () => {
     const answers = {
       ...oneInbox([row(41, 'Quote request: Jane Example (2 items)')]),
-      messages: { 41: { ...row(41, 'Quote request: Jane Example (2 items)'), warnings: [] } },
+      messages: { 41: { ...row(41, 'Quote request: Jane Example (2 items)'), warnings: [], authentication: SERVER_SAYS_FINE } },
     };
     const checked = new Map<string, boolean>();
     await readMailbox(fakeMailcraft(answers).ask, SENDERS, checked);
@@ -199,38 +250,171 @@ describe('readMailbox', () => {
 });
 
 describe('openMessage', () => {
-  test('shows the message in MailCraft, marks it read and brings MailCraft forward', async () => {
-    const { ask, calls } = fakeMailcraft({ folders: {} });
+  /** What MailCraft's window is showing, as far as opening an email goes. */
+  interface Showing {
+    module: 'mail' | 'calendar' | 'people' | 'tasks';
+    /** The File view, which takes the whole window. */
+    file: boolean;
+    readingPane: 'right' | 'bottom' | 'off';
+    /** A message is being written in the reading pane. */
+    writingInPane: boolean;
+    dialog: string | null;
+    question: Record<string, unknown> | null;
+  }
+
+  /**
+   * A MailCraft that behaves as the real one did when tried: selecting an email marks it read there
+   * and then unless the reading pane is off, whatever else the window is showing; only view.mail
+   * puts Mail in front and only ui.backstage leaves the File view; a message being written in the
+   * reading pane stays there, and so does a dialog or a question.
+   */
+  function mailcraftShowing(start: Partial<Showing> = {}) {
+    const showing: Showing = { module: 'mail', file: false, readingPane: 'right', writingInPane: false, dialog: null, question: null, ...start };
+    const calls: Call[] = [];
+    const read = new Set<number>();
+    let selected: number[] = [];
+    const ask: Ask = async (method, params = {}) => {
+      calls.push({ method, params });
+      switch (method) {
+        case 'ui.inspect':
+          return {
+            ui: { backstage: showing.file },
+            view: { module: showing.module, readingPane: showing.readingPane },
+            selection: { messages: selected },
+            beingWritten: showing.writingInPane ? [{ compose: 1, current: true, window: null, pane: true }] : [],
+            dialog: showing.dialog,
+            agentQuestion: showing.question,
+          };
+        case 'ui.backstage':
+          // As the real one: with no value it switches the File view over.
+          showing.file = typeof params.value === 'boolean' ? params.value : !showing.file;
+          return { value: showing.file, page: 'info' };
+        case 'view.mail':
+          showing.module = 'mail';
+          return { module: 'mail' };
+        case 'mail.select':
+          selected = [params.id as number];
+          if (showing.readingPane !== 'off') read.add(params.id as number);
+          return {};
+        case 'mail.markRead':
+          for (const id of params.ids as number[]) read.add(id);
+          return {};
+        default:
+          return {};
+      }
+    };
+    /** Whether the reading pane is showing this email, with nothing of MailCraft's over it. */
+    const onScreen = (id: number): boolean =>
+      showing.module === 'mail' &&
+      !showing.file &&
+      showing.readingPane !== 'off' &&
+      !showing.writingInPane &&
+      showing.dialog === null &&
+      showing.question === null &&
+      selected.length === 1 &&
+      selected[0] === id;
+    return { ask, calls, onScreen, isRead: (id: number): boolean => read.has(id), selected: (): number[] => selected };
+  }
+
+  /** The same MailCraft, except that it refuses one method. */
+  const refusing =
+    (ask: Ask, refused: string, why: string): Ask =>
+    async (method, params) => {
+      if (method === refused) throw new Error(why);
+      return ask(method, params);
+    };
+
+  const methods = (calls: Call[]): string[] => calls.map((call) => call.method);
+
+  const SHOWN_AFTER_ALL: Array<[string, Partial<Showing>]> = [
+    ['the Calendar', { module: 'calendar' }],
+    ['People', { module: 'people' }],
+    ['Tasks', { module: 'tasks' }],
+    ['the File view', { file: true }],
+    ['the File view over the Calendar', { module: 'calendar', file: true }],
+  ];
+  const IN_THE_WAY: Array<[string, Partial<Showing>, string]> = [
+    ['a message is being written in the reading pane', { writingInPane: true }, 'A message is being written where MailCraft would show the email'],
+    ['the reading pane is switched off', { readingPane: 'off' }, 'The reading pane is switched off'],
+    ['a dialog is open', { dialog: 'rules' }, 'A dialog is open'],
+    ['MailCraft is asking a question', { question: { command: 'ui.closeToTray', needs: 'settings' } }, 'waiting for the answer to a question'],
+  ];
+  const EVERY_STATE: Array<[string, Partial<Showing>]> = [
+    ['Mail', {}],
+    ...SHOWN_AFTER_ALL,
+    ...IN_THE_WAY.map(([what, start]): [string, Partial<Showing>] => [what, start]),
+  ];
+
+  test('looks at the window and puts Mail in front before it selects the email, marks it read and brings MailCraft forward', async () => {
+    const { ask, calls } = mailcraftShowing();
     await openMessage(ask, 41);
     expect(calls).toEqual([
+      { method: 'ui.inspect', params: {} },
+      { method: 'ui.backstage', params: { value: false } },
+      { method: 'view.mail', params: {} },
       { method: 'mail.select', params: { id: 41, elsewhere: true } },
       { method: 'mail.markRead', params: { ids: [41] } },
       { method: 'ui.focus', params: {} },
     ]);
   });
 
+  test.each(SHOWN_AFTER_ALL)('shows the email when MailCraft was on %s', async (_what, start) => {
+    const { ask, onScreen, isRead } = mailcraftShowing(start);
+    expect(await openMessage(ask, 41)).toEqual({ raised: true });
+    expect(onScreen(41)).toBe(true);
+    expect(isRead(41)).toBe(true);
+  });
+
+  test.each(IN_THE_WAY)('leaves the email alone and says why when %s', async (_what, start, why) => {
+    const { ask, calls, isRead, selected } = mailcraftShowing(start);
+    await expect(openMessage(ask, 41)).rejects.toThrow(why);
+    expect(isRead(41)).toBe(false);
+    expect(selected()).toEqual([]);
+    expect(methods(calls)).toEqual(['ui.inspect']);
+  });
+
+  test.each(EVERY_STATE)('marks the email read only if it is on screen (%s)', async (_what, start) => {
+    const { ask, onScreen, isRead } = mailcraftShowing(start);
+    await openMessage(ask, 41).catch(() => undefined);
+    expect(isRead(41)).toBe(onScreen(41));
+  });
+
+  test.each([
+    ['say what its window is showing', 'ui.inspect'],
+    ['leave the File view', 'ui.backstage'],
+    ['put Mail in front', 'view.mail'],
+  ])('does not select the email when MailCraft will not %s', async (_what, refused) => {
+    const { ask, calls, isRead } = mailcraftShowing({ module: 'calendar', file: true });
+    await expect(openMessage(refusing(ask, refused, 'not allowed'), 41)).rejects.toThrow('not allowed');
+    expect(isRead(41)).toBe(false);
+    expect(methods(calls)).not.toContain('mail.select');
+    expect(methods(calls)).not.toContain('mail.markRead');
+  });
+
+  test('does not select the email when it cannot read what MailCraft says of its window', async () => {
+    // This one answers {} to everything it does not know, ui.inspect included.
+    const { ask, calls } = fakeMailcraft({ folders: {} });
+    await expect(openMessage(ask, 41)).rejects.toThrow('MailCraft did not say what its window is showing');
+    expect(methods(calls)).toEqual(['ui.inspect']);
+  });
+
   test('says MailCraft was brought forward', async () => {
-    const { ask } = fakeMailcraft({ folders: {} });
+    const { ask } = mailcraftShowing();
     expect(await openMessage(ask, 41)).toEqual({ raised: true });
   });
 
   test('counts the email as opened when only bringing MailCraft forward failed', async () => {
-    const calls: string[] = [];
-    const ask: Ask = async (method) => {
-      calls.push(method);
-      if (method === 'ui.focus') throw new Error('MailCraft did not answer in time');
-      return {};
-    };
-    expect(await openMessage(ask, 41)).toEqual({ raised: false });
-    expect(calls).toEqual(['mail.select', 'mail.markRead', 'ui.focus']);
+    const { ask, onScreen, isRead } = mailcraftShowing({ module: 'tasks' });
+    expect(await openMessage(refusing(ask, 'ui.focus', 'MailCraft did not answer in time'), 41)).toEqual({ raised: false });
+    expect(onScreen(41)).toBe(true);
+    expect(isRead(41)).toBe(true);
   });
 
   test('still fails when the email could not be shown', async () => {
-    const ask: Ask = async (method) => {
-      if (method === 'mail.select') throw new Error('no such message');
-      return {};
-    };
-    await expect(openMessage(ask, 41)).rejects.toThrow('no such message');
+    const { ask, calls, isRead } = mailcraftShowing();
+    await expect(openMessage(refusing(ask, 'mail.select', 'no such message'), 41)).rejects.toThrow('no such message');
+    expect(isRead(41)).toBe(false);
+    expect(methods(calls)).not.toContain('mail.markRead');
   });
 });
 

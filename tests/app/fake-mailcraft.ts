@@ -51,6 +51,8 @@ export class FakeMailcraft {
    * every list is then drawn through it, and none of the made-up mail is flagged.
    */
   flaggedOnly = false;
+  /** The name of a dialog open over MailCraft's window, as `ui.inspect` reports it; null when none is. */
+  openDialog: string | null = null;
   private server: Server | undefined;
   private readonly sockets = new Set<Socket>();
   private boundPort = 0;
@@ -190,6 +192,8 @@ export class FakeMailcraft {
           read: mail.read,
           received: mail.received,
           warnings: mail.failedCheck ? [{ kind: 'failedCheck', text: 'The sender could not be confirmed' }] : [],
+          // As for an IMAP mailbox, where the headers are in hand before the email is listed.
+          authentication: { spf: 'pass', dkim: 'pass', dmarc: mail.failedCheck ? 'fail' : 'pass' },
         };
       }
       case 'mail.select':
@@ -200,6 +204,13 @@ export class FakeMailcraft {
         return {};
       case 'ui.focus':
         return {};
+      case 'ui.inspect':
+        // A window on Mail with its reading pane showing and nothing being written.
+        return { ui: { backstage: false }, view: { module: 'mail', readingPane: 'right' }, beingWritten: [], dialog: this.openDialog, agentQuestion: null };
+      case 'ui.backstage':
+        return { value: false, page: 'info' };
+      case 'view.mail':
+        return { module: 'mail' };
       default:
         throw new Error(`unknown method ${method}`);
     }

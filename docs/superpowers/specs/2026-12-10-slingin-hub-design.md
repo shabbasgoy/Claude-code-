@@ -347,11 +347,31 @@ Notification Centre.
   miss anything those services do not email about.
 - **Unverified senders.** When MailCraft reports that an email failed its
   sender checks the item is still shown, marked "sender not verified", rather
-  than hidden: a real order must never be dropped silently.
+  than hidden: a real order must never be dropped silently. The hub asks
+  about each item once and remembers the answer, with one exception. On a
+  Microsoft, Exchange or JMAP account MailCraft lists a new email before it
+  has the email's headers, and until they arrive it has no failed check to
+  report. So "nothing wrong" is only remembered when MailCraft's answer
+  carries the mail server's own results; until then the item is asked about
+  again at every look, and is marked as soon as a failed check shows up. (On
+  an IMAP mailbox, Google Workspace included, the headers come first and one
+  question is enough.) The notification that went out when the item was
+  first seen is not sent a second time; the Dashboard row is what changes.
 - **Counting down.** Pressing Open on an item shows its email in MailCraft,
   marks it read and takes it off the count at once. Reading the email in
   MailCraft takes it off at the next look. If MailCraft could not open the
   email, the item stays.
+- **Opening an email where it can be seen.** MailCraft marks an email read
+  as it is selected, whatever its window is showing: with the Calendar,
+  People, Tasks or the File view in front the email used to be marked read
+  and taken off the hub's list while the owner was shown a window without
+  it. So Open first asks MailCraft what its window is showing, leaves the
+  File view and puts Mail in front, and only then selects the email. Where
+  the email could not be shown (a message is being written in the reading
+  pane, the reading pane is switched off, a dialog or a question is open)
+  nothing is selected, the email stays unread and waiting, and the Dashboard
+  says what is in the way. This was tried against the real MailCraft on
+  Linux by a reviewer, from each of those views.
 - **Clearing.** A notification about an item is taken down when the item
   stops waiting, whether it was opened from the hub or read in MailCraft.
 - **Announcing.** Each item is announced once. A few new items get one

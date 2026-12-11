@@ -74,7 +74,7 @@ const PRELOAD = path.join(__dirname, 'preload.js');
 /** The addresses the hub watches for: the website's order emails, Stripe's payment notices, Xero's alerts. */
 const website = tabById('website');
 const SENDERS = sendersFrom(process.env, website?.kind === 'site' ? website.hosts[0] : undefined);
-/** Whether each waiting item's sender failed the mail server's checks, so it is looked up once. */
+/** Whether each waiting item's sender failed the mail server's checks, kept once the server's word on it is in. */
 const senderChecks = new Map<string, boolean>();
 /** How often the hub looks for new mail. */
 const WATCH_EVERY_MS = 20_000;

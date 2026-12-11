@@ -301,6 +301,31 @@ describe('what is waiting', () => {
     expect(await dashboard.locator('#items-note').textContent()).toBe('');
   });
 
+  test('an email MailCraft could not show stays waiting and unread, and the Dashboard says what is in the way', async () => {
+    await start({ mails: mailbox() });
+    const dashboard = await hub.dashboard();
+    await eventually(async () => expect((await hub.waiting()).length).toBe(5));
+    hub.fake.openDialog = 'rules';
+    const open = dashboard.locator('#items li.item', { hasText: 'Order SL-1001' }).getByRole('button');
+    await open.click();
+
+    await eventually(async () =>
+      expect(await dashboard.locator('#items-note').textContent()).toBe(
+        'MailCraft could not open that email: A dialog is open in MailCraft. Close it there, then press Open again',
+      ),
+    );
+    expect(hub.fake.callsTo('mail.select')).toEqual([]);
+    expect(hub.fake.callsTo('mail.markRead')).toEqual([]);
+    expect(hub.fake.mails.find((mail) => mail.id === 2)?.read).toBe(false);
+    expect((await hub.waiting()).length).toBe(5);
+
+    // With the dialog closed, the same button opens it.
+    hub.fake.openDialog = null;
+    await open.click();
+    await eventually(async () => expect((await hub.waiting()).length).toBe(4));
+    expect(hub.fake.mails.find((mail) => mail.id === 2)?.read).toBe(true);
+  });
+
   test('an email read in MailCraft drops off the list and a new one appears, with the hub left running', async () => {
     await start({ mails: mailbox() });
     await eventually(async () => expect((await hub.waiting()).length).toBe(5));
