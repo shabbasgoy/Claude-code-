@@ -2,6 +2,8 @@ import { describe, expect, test } from 'vitest';
 import {
   EMPTY_PAGE_PROBE,
   LEAVE,
+  USED_FRAME_PROBE,
+  UNSAVED_CHANGES_PROBE,
   MAX_POPUPS,
   PageBallot,
   QuitIntent,
@@ -322,7 +324,7 @@ describe('TouchedPages', () => {
     'a %s in a page touches it',
     (kind) => {
       const touched = new TouchedPages();
-      touched.input(page, kind);
+      touched.input(page, { type: kind, key: kind === 'mouseDown' ? undefined : 'a' });
       expect(touched.has(page)).toBe(true);
     },
   );
@@ -331,29 +333,90 @@ describe('TouchedPages', () => {
     'only passing over a page, or scrolling it, does not: %s',
     (kind) => {
       const touched = new TouchedPages();
-      touched.input(page, kind);
+      touched.input(page, { type: kind });
       expect(touched.has(page)).toBe(false);
     },
   );
 
   test('touching one page says nothing about another', () => {
     const touched = new TouchedPages();
-    touched.input(page, 'keyDown');
+    touched.input(page, { type: 'keyDown', key: 'a' });
     expect(touched.has({})).toBe(false);
   });
 
   test('a page that loads afresh starts untouched: what was typed went with the old page', () => {
     const touched = new TouchedPages();
-    touched.input(page, 'keyDown');
+    touched.input(page, { type: 'keyDown', key: 'a' });
     touched.loaded(page);
     expect(touched.has(page)).toBe(false);
   });
 
+  test.each(['Meta', 'Control', 'Shift', 'Alt', 'AltGraph', 'CapsLock', 'Fn', 'Escape'])(
+    'pressing %s on its own is not typing',
+    (key) => {
+      const touched = new TouchedPages();
+      touched.input(page, { type: 'rawKeyDown', key });
+      touched.input(page, { type: 'keyDown', key });
+      expect(touched.has(page)).toBe(false);
+    },
+  );
+
+  test.each([
+    ['⌘1, choosing another tab', { key: '1', meta: true }],
+    ['⌘R, reloading', { key: 'r', meta: true }],
+    ['⌘Q, quitting', { key: 'q', meta: true }],
+    ['⌘W, closing the window', { key: 'w', meta: true }],
+    ['⌘C, copying', { key: 'c', meta: true }],
+    ['⌘A, selecting everything', { key: 'a', meta: true }],
+    ['Ctrl+2, choosing another tab off the Mac', { key: '2', control: true }],
+  ])('a shortcut is not typing: %s', (_name, keys) => {
+    const touched = new TouchedPages();
+    touched.input(page, { type: 'rawKeyDown', ...keys });
+    expect(touched.has(page)).toBe(false);
+  });
+
+  test.each([
+    ['⌘V, pasting', { key: 'v', meta: true }],
+    ['⌘X, cutting', { key: 'x', meta: true }],
+    ['⌘Z, undoing', { key: 'z', meta: true }],
+    ['⇧⌘Z, redoing', { key: 'Z', meta: true, shift: true }],
+    ['Ctrl+V, pasting off the Mac', { key: 'v', control: true }],
+    ['⌘Backspace, deleting a line', { key: 'Backspace', meta: true }],
+  ])('a shortcut that changes what is typed is: %s', (_name, keys) => {
+    const touched = new TouchedPages();
+    touched.input(page, { type: 'rawKeyDown', ...keys });
+    expect(touched.has(page)).toBe(true);
+  });
+
+  test('a capital letter typed with Shift is typing', () => {
+    const touched = new TouchedPages();
+    touched.input(page, { type: 'rawKeyDown', key: 'A', shift: true });
+    expect(touched.has(page)).toBe(true);
+  });
+
+  test('a character made with Option is typing', () => {
+    const touched = new TouchedPages();
+    touched.input(page, { type: 'char', key: 'é', alt: true });
+    expect(touched.has(page)).toBe(true);
+  });
+
+  test('a click with ⌘ held still counts', () => {
+    const touched = new TouchedPages();
+    touched.input(page, { type: 'mouseDown', meta: true });
+    expect(touched.has(page)).toBe(true);
+  });
+
+  test('the hub can note a page as used when it learns of it some other way', () => {
+    const touched = new TouchedPages();
+    touched.touch(page);
+    expect(touched.has(page)).toBe(true);
+  });
+
   test('it can be touched again after loading afresh', () => {
     const touched = new TouchedPages();
-    touched.input(page, 'keyDown');
+    touched.input(page, { type: 'keyDown', key: 'a' });
     touched.loaded(page);
-    touched.input(page, 'mouseDown');
+    touched.input(page, { type: 'mouseDown' });
     expect(touched.has(page)).toBe(true);
   });
 });
@@ -383,5 +446,48 @@ describe('EMPTY_PAGE_PROBE', () => {
       },
     };
     expect(probe(awkward)).toBe(false);
+  });
+});
+
+describe('USED_FRAME_PROBE', () => {
+  /** Runs the probe the way a frame would, given whether the owner has used the frame and whether it would object to closing. */
+  const probe = (window: unknown, navigator: unknown, document: unknown): unknown =>
+    new Function('window', 'navigator', 'document', `return ${USED_FRAME_PROBE};`)(window, navigator, document);
+  const frame = (used: boolean | undefined, objects: boolean): [unknown, unknown, unknown] => {
+    const window = {
+      dispatchEvent(event: { defaultPrevented: boolean; preventDefault(): void }) {
+        if (objects) event.preventDefault();
+      },
+    };
+    const document = {
+      createEvent() {
+        return {
+          defaultPrevented: false,
+          returnValue: '',
+          initEvent() {},
+          preventDefault() {
+            this.defaultPrevented = true;
+          },
+        };
+      },
+    };
+    const navigator = used === undefined ? {} : { userActivation: { hasBeenActive: used } };
+    return [window, navigator, document];
+  };
+
+  test('a frame the owner has used and that has unsaved changes says so', () => {
+    expect(probe(...frame(true, true))).toBe(true);
+  });
+  test('a frame the owner has never used is not listened to, as a browser would not', () => {
+    expect(probe(...frame(false, true))).toBe(false);
+  });
+  test('a used frame with nothing unsaved has nothing to say', () => {
+    expect(probe(...frame(true, false))).toBe(false);
+  });
+  test('a frame whose browser cannot say whether it was used is not listened to', () => {
+    expect(probe(...frame(undefined, true))).toBe(false);
+  });
+  test('it asks about unsaved changes the same way as the question put to a used page', () => {
+    expect(USED_FRAME_PROBE).toContain(UNSAVED_CHANGES_PROBE);
   });
 });

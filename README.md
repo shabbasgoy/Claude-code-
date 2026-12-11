@@ -19,7 +19,8 @@ MailCraft one click away.
   window, kept on that site. Only the site's own pages can open one: an advert
   or widget from another site inside the page cannot. A new window that only
   started a download, or only led to another site (including one opened empty
-  and then sent there), closes by itself.
+  and then sent there), closes by itself. The hub keeps at most eight such
+  windows open; past that, the next one opens in your normal browser.
 - If a page has unsaved changes when you reload, leave or close it, or when
   you quit the hub, the hub asks first ("Leave Xero?"), as a browser would.
   Every open tab and window is asked before any of them is closed, so
@@ -29,7 +30,9 @@ MailCraft one click away.
   site has put inside it (a sign-in button, a robot check) that says nothing
   does not hold up Quit. And only a page you have typed or clicked in is
   asked at all. A page you have only looked at has nothing of yours to lose,
-  so it closes without a question, as it would in a browser.
+  so it closes without a question, as it would in a browser. Typing into a
+  box another site has put in the page (a card or enquiry form, say) counts
+  as using the page. Shortcut keys such as ⌘1 or ⌘R do not.
 - If a page cannot be loaded, the tab says so with a **Try again** link.
   Reload tries the same address again, and Back returns to the page you were
   on before.

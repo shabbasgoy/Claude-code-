@@ -164,8 +164,52 @@ export const EMPTY_PAGE_PROBE = `(() => {
   }
 })()`;
 
-/** The things done to a page that count as using it: a click, a tap, a key. Moving over it or scrolling it does not. */
-const TOUCHES: ReadonlySet<string> = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'char', 'touchStart', 'gestureTap', 'pointerDown']);
+/**
+ * Run inside a frame from another site, this says whether the owner has used the frame (the
+ * browser's own record of a click, tap or key in it since it loaded) and it would object to being
+ * closed. A frame nobody has used is not listened to, as a browser would not listen to it.
+ */
+export const USED_FRAME_PROBE = `(() => {
+  try {
+    if (!(navigator.userActivation && navigator.userActivation.hasBeenActive === true)) return false;
+  } catch {
+    return false;
+  }
+  return ${UNSAVED_CHANGES_PROBE};
+})()`;
+
+/** Something done to a page, as the browser reports it: what kind of thing, which key, and which keys were held. */
+export interface PageInput {
+  type: string;
+  key?: string;
+  meta?: boolean;
+  control?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+}
+
+/** Clicks and taps count as using a page. Moving over it or scrolling it does not. */
+const POINTER_TOUCHES: ReadonlySet<string> = new Set(['mouseDown', 'touchStart', 'gestureTap', 'pointerDown']);
+/** Keys count as using a page, apart from the ones below. */
+const KEY_TOUCHES: ReadonlySet<string> = new Set(['rawKeyDown', 'keyDown', 'char']);
+/** Keys that change nothing in the page by themselves. */
+const NOT_TYPING: ReadonlySet<string> = new Set([
+  'Meta', 'Control', 'Shift', 'Alt', 'AltGraph', 'CapsLock', 'Fn', 'FnLock', 'Hyper', 'Super', 'OS', 'NumLock', 'ScrollLock', 'Escape',
+]);
+/**
+ * With ⌘ or Ctrl held a key is a shortcut (choosing a tab, reloading, quitting, copying), which also
+ * reaches the page on show before the menu acts on it. Only these shortcuts change what is typed.
+ */
+const EDITING_SHORTCUTS: ReadonlySet<string> = new Set(['v', 'x', 'z', 'y', 'backspace', 'delete']);
+
+function usesPage(input: PageInput): boolean {
+  if (POINTER_TOUCHES.has(input.type)) return true;
+  if (!KEY_TOUCHES.has(input.type)) return false;
+  const key = input.key ?? '';
+  if (NOT_TYPING.has(key)) return false;
+  if (input.meta || input.control) return EDITING_SHORTCUTS.has(key.toLowerCase());
+  return true;
+}
 
 /**
  * Remembers which pages the owner has typed or clicked in since they loaded. Only such a page can
@@ -175,9 +219,14 @@ const TOUCHES: ReadonlySet<string> = new Set(['mouseDown', 'rawKeyDown', 'keyDow
 export class TouchedPages<Page extends object = object> {
   private readonly touched = new WeakSet<Page>();
 
-  /** Something was done to the page; `kind` is the name the browser gives it. */
-  input(page: Page, kind: string): void {
-    if (TOUCHES.has(kind)) this.touched.add(page);
+  /** Something was done to the page. */
+  input(page: Page, input: PageInput): void {
+    if (usesPage(input)) this.touched.add(page);
+  }
+
+  /** The owner has used the page, as the hub learned some other way (in a frame inside it, say). */
+  touch(page: Page): void {
+    this.touched.add(page);
   }
 
   /** The page has loaded afresh: whatever was typed into the old one went with it. */

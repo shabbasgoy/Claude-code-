@@ -731,7 +731,7 @@ describe('the site tabs', () => {
     expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
   });
 
-  test('a tab cannot open more than eight pop-up windows', async () => {
+  test('the hub opens no more than eight pop-up windows; any more open in the normal browser rather than doing nothing', async () => {
     await start();
     const xero = await hub.openTab('xero');
     for (let n = 1; n <= 11; n += 1) {
@@ -742,6 +742,7 @@ describe('the site tabs', () => {
     await eventually(async () => expect((await hub.windowCounts()).popups).toBe(8));
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 8 });
+    expect(await hub.opened()).toEqual(['https://go.xero.com/popup/9', 'https://go.xero.com/popup/10', 'https://go.xero.com/popup/11']);
   });
 
   test('a site that cannot be reached shows the hub’s own page, and Reload tries the same address again', async () => {
@@ -1655,6 +1656,83 @@ describe('closing and quitting', () => {
     await hub.chooseFromViewMenu('Reload This Tab');
     await eventually(async () => expect(await xero.locator('#notes').inputValue()).toBe(''));
     await hub.runInPage('https://go.xero.com/', OBJECTS_TO_CLOSING);
+
+    const gone = await hub.quit(12_000);
+    expect(await hub.askedInAll()).toEqual([]);
+    expect(gone).toBe(true);
+  });
+
+  /**
+   * Puts a frame from another site into a tab's page without that counting as the owner using the
+   * page, and gives back the frame once it has loaded. Such a frame has its own process, and the
+   * clicks and keys that go into it are not reported to the hub as the page's.
+   */
+  async function frameFromElsewhere(page: Page, address: string, src: string): Promise<Frame> {
+    await hub.runInPage(address, `document.body.insertAdjacentHTML('beforeend', '<iframe id="form" src="${src}" width="400" height="200"></iframe>')`);
+    const inner = await eventually(() => {
+      const found = page.frames().find((frame) => frame.url() === src);
+      if (!found) throw new Error('the frame from the other site has not loaded');
+      return found;
+    });
+    // Not by running script in it: the test driver's script counts, to the browser, as the owner using the frame.
+    await inner.waitForLoadState('load');
+    return inner;
+  }
+
+  test('work typed only into a frame from another site is asked about before quitting; Stay keeps it', async () => {
+    await start();
+    await hub.setObjecting(['https://forms.example/']);
+    const website = await hub.openTab('website');
+    const form = await frameFromElsewhere(website, 'https://slingin.com.au/', 'https://forms.example/enquiry');
+    await form.locator('#notes').click();
+    await website.keyboard.type('half-typed');
+    await hub.answer(STAY);
+
+    expect(await hub.quit(8000)).toBe(false);
+    expect(await hub.asked()).toEqual(['Leave Website?']);
+    expect(await form.locator('#notes').inputValue()).toBe('half-typed');
+
+    await hub.answer(LEAVE);
+    expect(await hub.quit()).toBe(true);
+  });
+
+  test('so is reloading the tab', async () => {
+    await start();
+    await hub.setObjecting(['https://forms.example/']);
+    const website = await hub.openTab('website');
+    const form = await frameFromElsewhere(website, 'https://slingin.com.au/', 'https://forms.example/enquiry');
+    await form.locator('#notes').click();
+    await website.keyboard.type('half-typed');
+    await hub.answer(STAY);
+
+    await hub.chooseFromViewMenu('Reload This Tab');
+    await eventually(async () => expect(await hub.asked()).toEqual(['Leave Website?']));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await form.locator('#notes').inputValue()).toBe('half-typed');
+  });
+
+  test('a page holding a frame from another site, both of which would object but neither used, does not hold up quitting', async () => {
+    await start();
+    await hub.setObjecting(['https://forms.example/']);
+    const website = await hub.openTab('website');
+    await frameFromElsewhere(website, 'https://slingin.com.au/', 'https://forms.example/enquiry');
+    await hub.runInPage('https://slingin.com.au/', OBJECTS_TO_CLOSING);
+
+    const gone = await hub.quit(12_000);
+    expect(await hub.askedInAll()).toEqual([]);
+    expect(gone).toBe(true);
+  });
+
+  test('the keys of a shortcut do not count as typing in the page on show', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await hub.runInPage('https://go.xero.com/', OBJECTS_TO_CLOSING);
+    // A lone modifier, and a shortcut that chooses a tab, both reach the page before the menu acts.
+    await xero.keyboard.press('Control');
+    await xero.keyboard.press('Meta');
+    await xero.keyboard.press('Shift');
+    await xero.keyboard.press('Control+4');
+    await hub.openTab('dashboard');
 
     const gone = await hub.quit(12_000);
     expect(await hub.askedInAll()).toEqual([]);

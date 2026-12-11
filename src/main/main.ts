@@ -55,6 +55,7 @@ import {
   TouchedPages,
   EMPTY_PAGE_PROBE,
   UNSAVED_CHANGES_PROBE,
+  USED_FRAME_PROBE,
   agreeToClose,
   closeAction,
   closingOrder,
@@ -68,6 +69,7 @@ import {
   siteMayUse,
   stuckQuestion,
   type PageAnswer,
+  type PageInput,
 } from './shell-rules';
 import { singleFlight } from './single-flight';
 import { TABS, layout, signInStores, tabById, type SiteTab, type Tab } from './tabs';
@@ -189,13 +191,45 @@ function heardFrom(contents: WebContents): void {
 function wouldObject(contents: WebContents): Promise<PageAnswer> {
   // A page that has stopped working has nothing left to lose, and would never answer.
   if (contents.isDestroyed() || contents.isCrashed()) return Promise.resolve('agrees');
-  // Nor has a page nobody has typed or clicked in. It is not asked at all, so one that is slow to
-  // answer (a sign-in page busy checking for robots) cannot hold up the close, as it could not in a browser.
-  if (!touched.has(contents)) return Promise.resolve('agrees');
   const page = contents.mainFrame;
-  const ask = async (frame: WebFrameMain): Promise<boolean> => (await frame.executeJavaScript(UNSAVED_CHANGES_PROBE)) === true;
-  const inner = page.framesInSubtree.filter((frame) => frame !== page);
-  return pageAnswer(ask(page), inner.map(ask), { withinMs: PAGE_ANSWER_MS, innerGraceMs: FRAME_ANSWER_MS });
+  const asking =
+    (probe: string) =>
+    async (frame: WebFrameMain): Promise<boolean> =>
+      (await frame.executeJavaScript(probe)) === true;
+  const limits = { withinMs: PAGE_ANSWER_MS, innerGraceMs: FRAME_ANSWER_MS };
+  if (touched.has(contents)) {
+    const inner = page.framesInSubtree.filter((frame) => frame !== page);
+    return pageAnswer(asking(UNSAVED_CHANGES_PROBE)(page), inner.map(asking(UNSAVED_CHANGES_PROBE)), limits);
+  }
+  // Nor has a page nobody has typed or clicked in. The page itself is not asked at all, so one that
+  // is slow to answer (a sign-in page busy checking for robots) cannot hold up the close, as it could
+  // not in a browser. But what goes into a frame from another site is not reported as the page's,
+  // so each such frame is asked whether it was used and has unsaved changes. Being only frames,
+  // they cannot make the page one that "is not answering".
+  const elsewhere = framesElsewhere(contents);
+  if (elsewhere.length === 0) return Promise.resolve('agrees');
+  return pageAnswer(Promise.resolve(false), elsewhere.map(asking(USED_FRAME_PROBE)), limits).then((answer) => {
+    if (answer === 'objects') touched.touch(contents);
+    return answer;
+  });
+}
+
+/** The frames inside a page that belong to another site, and so run apart from it: the hub does not see what is typed into them. */
+function framesElsewhere(contents: WebContents): WebFrameMain[] {
+  const page = contents.mainFrame;
+  return page.framesInSubtree.filter((frame) => frame !== page && frame.processId !== page.processId);
+}
+
+/** What the browser reports was done to a page, in the shape the hub's rules read. */
+function pageInput(input: { type: string; modifiers?: string[] }): PageInput {
+  const key = (input as { key?: unknown }).key;
+  const held = new Set(input.modifiers ?? []);
+  return {
+    type: input.type,
+    key: typeof key === 'string' ? key : undefined,
+    meta: held.has('meta') || held.has('command') || held.has('cmd'),
+    control: held.has('control') || held.has('ctrl'),
+  };
 }
 
 /**
@@ -315,7 +349,7 @@ function guard(contents: WebContents, service: ServiceHosts, signInFor?: (url: s
     closeIfEmpty(contents);
   };
   contents.on('will-navigate', (event, url) => check(event, url));
-  contents.on('input-event', (_event, input) => touched.input(contents, input.type));
+  contents.on('input-event', (_event, input) => touched.input(contents, pageInput(input)));
   contents.on('did-navigate', () => touched.loaded(contents));
   // Redirects are reported for frames inside the page too (a payment or map frame); those are the page's own business.
   contents.on('will-redirect', (event, url) => {
@@ -323,17 +357,23 @@ function guard(contents: WebContents, service: ServiceHosts, signInFor?: (url: s
   });
   // A page with unsaved changes may refuse to be closed, reloaded or left. Electron would then
   // block the close without a word; ask instead, as a browser does. And as in a browser, a page
-  // nobody has typed or clicked in is not listened to: it has nothing of the owner's to lose.
+  // nobody has typed or clicked in is not listened to: it has nothing of the owner's to lose. The
+  // hub cannot see what goes into a frame from another site, though, so a page holding one is
+  // listened to, except during a close: that has asked such frames already.
   contents.on('will-prevent-unload', (event) => {
     heardFrom(contents); // it has answered; from here the owner decides, however long that takes
-    if (!touched.has(contents) || answeredFor.has(contents) || mayLeave(contents)) event.preventDefault();
+    const listen = touched.has(contents) || (!closing && framesElsewhere(contents).length > 0);
+    if (!listen || answeredFor.has(contents) || mayLeave(contents)) event.preventDefault();
     else callOffClosing();
   });
   contents.setWindowOpenHandler(({ url }) => {
     const decision = decidePopup(service, url);
     if (decision === 'window') {
-      if (!mayOpenPopup(openPopups)) return { action: 'deny' };
-      return { action: 'allow', overrideBrowserWindowOptions: popupWindowOptions() };
+      if (mayOpenPopup(openPopups)) return { action: 'allow', overrideBrowserWindowOptions: popupWindowOptions() };
+      // The hub has as many windows open as it allows. Rather than nothing happening, which would look
+      // like the site had broken, the page goes to the normal browser (as often as any page may send one there).
+      openOutside(url);
+      return { action: 'deny' };
     }
     if (decision === 'external') openOutside(url);
     return { action: 'deny' };

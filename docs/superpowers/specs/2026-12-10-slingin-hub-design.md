@@ -222,7 +222,11 @@ next, then the dashboard's order list.
   own into one that is already open, because a hub window has no address bar
   to show whose page it is. A new window that never showed anything (it only
   started a download, or led to another site, or was opened empty and then
-  sent to another site with nothing written into it) is closed.
+  sent to another site with nothing written into it) is closed. At most
+  eight such windows are open at once, across all tabs; the next address a
+  page asks a window for goes to the normal browser instead (subject to the
+  same limit as any address handed there), so nothing ever just fails to
+  happen.
 - The first nine tabs are chosen with ⌘1 to ⌘9. The tenth has no number:
   ⌘0 is Actual Size. With ten tabs the window is at least 1024 wide, the
   narrowest at which every tab's name and count still show in full.
@@ -699,13 +703,22 @@ Done so far (2026-12-10):
   since it loaded is asked at all: the hub notes clicks, taps and keys per
   page, and forgets them when the page loads afresh. A page nobody has
   touched is not asked beforehand, and if it objects as it closes it is not
-  listened to, which is the rule browsers use. (Found the same way, one run
+  listened to, which is the rule browsers use. Two refinements (from the
+  review of 0.2.0): clicks and keys that go into a frame from another site
+  (a card or enquiry form) are not reported to the hub as the page's, so for
+  a page nobody has touched each such frame is asked whether the owner used
+  it (the browser's own record, "sticky activation") and has unsaved changes;
+  and outside a close, an objection from a page holding such a frame is
+  listened to. And keys that change nothing by themselves (a lone ⌘, Ctrl,
+  Shift, Option or Escape) and shortcuts with ⌘ or Ctrl held do not count as
+  typing, apart from paste, cut, undo, redo and delete; the hub's own
+  shortcuts reach the page on show before its menu acts on them. (Found the same way, one run
   later: with the frames no longer counted, the same Mac's hub asked "Stripe
   is not answering" about a sign-in page nobody had touched. Pages that are
   out of sight can be slow to answer there, and before this change the hub
   asked every open page.) Off the Mac, the window's close button asks pop-up
   windows too.
-- The built hub is driven through its scenarios by `npm run test:app` (105 at
+- The built hub is driven through its scenarios by `npm run test:app` (109 at
   the last count, with the Google tabs), on
   Linux and on a Mac (one runs only on a Mac, two only off it): the window
   and tab strip at every width, the waiting list and counts against a

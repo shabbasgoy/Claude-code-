@@ -40,6 +40,7 @@ interface TestGlobals {
   __leadingOff: string[];
   __slowToAnswer: string[];
   __redirects: Record<string, string>;
+  __objecting: string[];
 }
 
 export interface HubOptions {
@@ -285,6 +286,16 @@ export class Hub {
     }, prefixes);
   }
 
+  /**
+   * Makes pages whose addresses start with any of these object to being closed or left, whether or
+   * not anything was typed in them, as a form that guards its fields does.
+   */
+  async setObjecting(prefixes: string[]): Promise<void> {
+    await this.app.evaluate((_electron, value) => {
+      (globalThis as unknown as TestGlobals).__objecting = value;
+    }, prefixes);
+  }
+
   /** Makes the page at an address stop working, as a page that has run out of memory does. */
   async crashPage(address: string): Promise<void> {
     await this.app.evaluate(({ webContents }, url) => {
@@ -485,6 +496,7 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     globals.__leadingOff = [];
     globals.__slowToAnswer = [];
     globals.__redirects = {};
+    globals.__objecting = [];
     shell.openExternal = (url: string) => {
       globals.__opened.push(url);
       return Promise.resolve();
@@ -520,8 +532,11 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
         const slow = globals.__slowToAnswer.some((prefix) => request.url.startsWith(prefix))
           ? '<script>addEventListener("beforeunload", () => { const until = Date.now() + 60000; while (Date.now() < until) { /* busy */ } });</script>'
           : '';
+        const objecting = globals.__objecting.some((prefix) => request.url.startsWith(prefix))
+          ? '<script>addEventListener("beforeunload", (event) => { event.preventDefault(); event.returnValue = ""; });</script>'
+          : '';
         const page = `<!doctype html><meta charset="utf-8"><title>Made-up ${host}</title>
-<body><h1 id="where">${host}${pathname}</h1><p><textarea id="notes" rows="3" cols="40"></textarea></p>${slow}</body>`;
+<body><h1 id="where">${host}${pathname}</h1><p><textarea id="notes" rows="3" cols="40"></textarea></p>${slow}${objecting}</body>`;
         return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } });
       });
     }
