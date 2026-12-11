@@ -102,6 +102,8 @@ let openPopups = 0;
 interface Closing {
   ballot?: PageBallot<WebContents>;
   then: () => void;
+  /** Carries the close or quit through without the pages that never went, once every page has agreed. */
+  force: () => void;
 }
 let closing: Closing | undefined;
 /** Pages the owner has agreed to lose in the close under way; they are closed without being asked again. */
@@ -110,6 +112,16 @@ const answeredFor = new Set<WebContents>();
 const unanswered = new Map<WebContents, NodeJS.Timeout>();
 /** How long a page has to say whether it may be closed. After that the owner is asked instead, so a stuck page cannot keep the hub open. */
 const PAGE_ANSWER_MS = 5000;
+/**
+ * How long the pages have to go once every one of them has agreed to close. A page whose program is
+ * stuck, or a slow Mac still starting it, would otherwise keep the hub open for ever.
+ */
+const CLOSE_DEADLINE_MS = 10_000;
+/** With SLINGIN_HUB_TRACE=1 the hub notes each step of closing on its error output, so a close that goes wrong can be read afterwards. */
+const TRACE = process.env.SLINGIN_HUB_TRACE === '1';
+function trace(message: string): void {
+  if (TRACE) console.error(`[hub] ${message}`);
+}
 /** How much longer a frame inside a page has, once the page itself has answered. One that can answer does so at once. */
 const FRAME_ANSWER_MS = 1000;
 /** The address a tab was trying to reach when it last failed to load, by tab id. */
@@ -243,15 +255,19 @@ function askToClose(contents: WebContents): void {
     return;
   }
   const popup = popupOf(contents);
+  const label = `${popup ? 'window' : (tabOf(contents)?.label ?? 'page')} ${contents.getURL().slice(0, 60)}`;
+  trace(`closing: ${label} (${answeredFor.has(contents) || !touched.has(contents) ? 'outright' : 'asking it first'})`);
   unanswered.set(
     contents,
     setTimeout(() => {
+      trace(`closing: ${label} did not go in time`);
       unanswered.delete(contents);
       if (popup && !popup.isDestroyed()) popup.destroy();
       else if (!contents.isDestroyed()) contents.close();
     }, PAGE_ANSWER_MS),
   );
   contents.once('destroyed', () => {
+    trace(`closing: gone ${label}`);
     heardFrom(contents);
     closing?.ballot?.gone(contents);
   });
@@ -271,23 +287,40 @@ function askToClose(contents: WebContents): void {
  * answer, and one "Stay" leaves every tab and pop-up exactly as it was. Asked for again while it is
  * under way, only what happens at the end changes.
  */
-function closePagesThen(withPopups: boolean, then: () => void): void {
+function closePagesThen(withPopups: boolean, then: () => void, force: () => void): void {
   if (closing) {
     closing.then = then;
+    closing.force = force;
     return;
   }
-  const mine: Closing = { then };
+  const mine: Closing = { then, force };
   closing = mine;
+  trace(`closing: asking ${openPages(withPopups).length} pages`);
   void agreeToClose(openPages(withPopups), wouldObject, mayLeave).then((outcome) => {
     // Called off in the meantime (the owner chose to stay on a page that was reloading, say).
     if (closing !== mine) return;
     if (!outcome.agreed) {
+      trace('closing: called off');
       callOffClosing();
       return;
     }
     for (const contents of outcome.answeredFor) answeredFor.add(contents);
+    // Every page has agreed, so nothing of the owner's is left in any of them. Should one still not
+    // have gone by the deadline, the close goes through without it.
+    const deadline = setTimeout(() => {
+      if (closing !== mine) return;
+      console.error(`${APP_NAME}: a page did not close in time; closing without it`);
+      closing = undefined;
+      answeredFor.clear();
+      for (const contents of [...unanswered.keys()]) heardFrom(contents);
+      mine.force();
+    }, CLOSE_DEADLINE_MS);
     // A page opened while the others were being asked goes too; it has its say as it closes.
-    mine.ballot = new PageBallot<WebContents>(openPages(withPopups), askToClose, () => {
+    const pagesToClose = openPages(withPopups);
+    trace(`closing: all agreed; closing ${pagesToClose.length} pages`);
+    mine.ballot = new PageBallot<WebContents>(pagesToClose, askToClose, () => {
+      clearTimeout(deadline);
+      trace('closing: every page has gone');
       const finish = closing?.then ?? then;
       closing = undefined;
       answeredFor.clear();
@@ -295,6 +328,19 @@ function closePagesThen(withPopups: boolean, then: () => void): void {
     });
     mine.ballot.start();
   });
+}
+
+/** Saves what the sites have stored (their sign-ins above all), then ends the hub at once. */
+async function exitNow(): Promise<void> {
+  const stores = [session.defaultSession, ...signInStores().map((store) => session.fromPartition(store.partition))];
+  await Promise.all(
+    stores.map(async (ses) => {
+      ses.flushStorageData();
+      await ses.cookies.flushStore().catch(() => undefined);
+    }),
+  );
+  trace('exiting without waiting for the pages that did not close');
+  app.exit(0);
 }
 
 /** The owner chose to stay on a page: a close or quit that was waiting on it is called off. */
@@ -908,7 +954,11 @@ function createWindow(): void {
     if (step === 'ask') {
       // A real close takes the tabs with it, and with them the pop-up windows they opened.
       // Each is asked first, so one with unsaved changes can keep the hub open.
-      closePagesThen(true, () => window?.close());
+      closePagesThen(
+        true,
+        () => window?.close(),
+        () => window?.destroy(),
+      );
       return;
     }
     // On a Mac the hub keeps running with its window out of sight; hiding it keeps every tab as it was.
@@ -921,6 +971,7 @@ function createWindow(): void {
     }
   });
   window.on('closed', () => {
+    trace('window closed');
     // The pages do not go away with the window by themselves; without this they would run on unseen.
     for (const view of [chrome, ...pages.values()]) {
       if (view && !view.webContents.isDestroyed()) view.webContents.close();
@@ -943,11 +994,16 @@ if (!app.requestSingleInstanceLock()) {
   app.userAgentFallback = agentFor('plain', ELECTRONS_OWN_AGENT);
   app.on('second-instance', () => revealHub(activeId));
   app.on('before-quit', (event) => {
+    trace(`asked to quit; ${openPages(true).length} pages open`);
     // Quitting closes every tab and pop-up. They are all asked first, before any page or window is
     // touched, so that choosing to stay on a page with unsaved changes leaves the hub exactly as it was.
     if (closingStep({ action: 'close', open: openPages(true).length }) === 'ask') {
       event.preventDefault();
-      closePagesThen(true, () => app.quit());
+      closePagesThen(
+        true,
+        () => app.quit(),
+        () => void exitNow(),
+      );
       return;
     }
     quit.begin();
@@ -982,6 +1038,7 @@ if (!app.requestSingleInstanceLock()) {
     startWatching();
   });
 
+  app.on('will-quit', () => trace('quitting'));
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });

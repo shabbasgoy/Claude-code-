@@ -96,7 +96,11 @@ stop_app() {
     kill -9 "$PID" 2>/dev/null || true
     wait "$PID" 2>/dev/null || true
     PID=""
-    grep -aq "asked:" "$log" || fail "the app ($label) did not quit within $allowed seconds of being asked to, and had asked nothing"
+    if ! grep -aq "asked:" "$log"; then
+      echo "What the app noted as it was closing ($label):" >&2
+      grep -a "\[hub\]\|did not close in time" "$log" | tail -60 >&2 || true
+      fail "the app ($label) did not quit within $allowed seconds of being asked to, and had asked nothing"
+    fi
     echo "::warning title=Mac install file::the app ($label) did not quit within $allowed seconds of being asked to: it was waiting for an answer"
     echo "Asked to quit ($label), it was still running $allowed seconds later, waiting for an answer to:"
     grep -a "asked:" "$log" | sed 's/^/  /'
@@ -123,7 +127,7 @@ start_and_look() {
   local seen=""
   local began=$SECONDS
 
-  SLINGIN_HUB_START_MAILCRAFT=0 "$@" "$BIN" --user-data-dir="$profile" --remote-debugging-port="$port" >"$log" 2>&1 &
+  SLINGIN_HUB_TRACE=1 SLINGIN_HUB_START_MAILCRAFT=0 "$@" "$BIN" --user-data-dir="$profile" --remote-debugging-port="$port" >"$log" 2>&1 &
   PID=$!
   while [ $((SECONDS - began)) -lt "$limit" ]; do
     if seen="$(node "$HERE/look-at-hub.mjs" "$port" 2>&1)"; then

@@ -1716,6 +1716,22 @@ describe('closing and quitting', () => {
     expect(await hub.quit(15_000)).toBe(true);
   });
 
+  test('a page that never finishes closing cannot keep the hub from quitting', async () => {
+    await start();
+    await hub.dashboard();
+    await eventually(async () => expect(await hub.textOf('https://go.xero.com/')).toContain('go.xero.com/'));
+    // The Xero page is told to close but never goes, as a page whose program is stuck would not.
+    await hub.app.evaluate(({ webContents }) => {
+      const xero = webContents.getAllWebContents().find((contents) => contents.getURL() === 'https://go.xero.com/');
+      if (!xero) throw new Error('no Xero page');
+      xero.close = () => undefined;
+    });
+
+    const gone = await hub.quit(25_000);
+    expect(await hub.askedInAll()).toEqual([]);
+    expect(gone).toBe(true);
+  });
+
   test('with every site open and slow to close, quitting is still quick: pages nobody used are not waited for', async () => {
     // Every site takes a minute over being told it is about to close, as pages still busy loading on a slow Mac can.
     await start({ sites: { slowToAnswer: ['https://'] } });
