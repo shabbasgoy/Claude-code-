@@ -676,7 +676,21 @@ Done so far (2026-12-10):
   programs listed on the Dashboard, which only the app's own scripts draw,
   so a blank window does not pass. (Three more tests in `npm run test:app`
   hold that check to its word: they point it at the built hub, at a hub
-  whose tab strip is broken, and at nothing.) The same file is then checked
+  whose tab strip is broken, and at nothing.) The app is then used through
+  that same window (`scripts/try-hub.mjs`), since no person is at these
+  Macs: "Run a test order" is pressed and its result read, the three
+  practice items and the count on the Dashboard tab are checked, each item
+  is marked as opened until the list and the count are back to nothing, and
+  every tab but Mail is pressed and must come to rest on a loaded page.
+  Pressing a tab loads that site's first page from the internet with an
+  empty profile, so nothing is signed in to. A site that cannot be loaded
+  is reported without failing the build, unless no site loads at all; a
+  tab that stays blank fails it, because that is what a first page thrown
+  out to the normal browser looks like. Mail is not pressed, because that
+  starts MailCraft. (Five more tests in `npm run test:app` hold this check
+  to its word, with made-up sites: all well, one site down, every site
+  down, a first page that leads off to another site, and nothing on the
+  port.) The same file is then checked
   the same way on an Intel Mac. Only when all of that has passed is it
   posted on the Releases page, once for each version number
   (`scripts/publish-mac-app.sh`). The copy that is started never came

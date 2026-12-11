@@ -64,7 +64,11 @@ It was built automatically on one of GitHub's Macs from the code in this
 repository. The tests were run there first. Then the install file was opened,
 the app was copied out of it and started, on an Apple silicon Mac and on an
 Intel Mac. On both, the names along the top of its window and the list on its
-Dashboard were read back, to be sure the window was not blank. It was posted
+Dashboard were read back, to be sure the window was not blank. The app was
+then used the way you would use it the first time: a test order was run from
+the Dashboard, its three practice items were marked as opened, and every tab
+except Mail was pressed to see that its site came up. (Mail was left alone
+because pressing it starts MailCraft.) Nothing was signed in to. It was posted
 here only after all of that passed.
 
 The first-time steps above have not been tried yet, by the automatic build or

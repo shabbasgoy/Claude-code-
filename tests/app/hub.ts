@@ -37,6 +37,7 @@ interface TestGlobals {
   __requests: string[];
   __agents: string[];
   __unreachable: string[];
+  __leadingOff: string[];
 }
 
 export interface HubOptions {
@@ -237,6 +238,13 @@ export class Hub {
     }, prefixes);
   }
 
+  /** Makes addresses that start with any of these send the browser off to another site, as a sign-in page on a domain the tab does not have would. */
+  async setLeadingOff(prefixes: string[]): Promise<void> {
+    await this.app.evaluate((_electron, value) => {
+      (globalThis as unknown as TestGlobals).__leadingOff = value;
+    }, prefixes);
+  }
+
   /** Makes the page at an address stop working, as a page that has run out of memory does. */
   async crashPage(address: string): Promise<void> {
     await this.app.evaluate(({ webContents }, url) => {
@@ -418,6 +426,7 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     globals.__requests = [];
     globals.__agents = [];
     globals.__unreachable = [];
+    globals.__leadingOff = [];
     shell.openExternal = (url: string) => {
       globals.__opened.push(url);
       return Promise.resolve();
@@ -437,6 +446,9 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
         globals.__requests.push(request.url);
         globals.__agents.push(`${request.url} ${request.headers.get('user-agent') ?? ''}`);
         if (globals.__unreachable.some((prefix) => request.url.startsWith(prefix))) return Response.error();
+        if (globals.__leadingOff.some((prefix) => request.url.startsWith(prefix))) {
+          return new Response(null, { status: 302, headers: { location: 'https://elsewhere.example/' } });
+        }
         const { host, pathname } = new URL(request.url);
         // Two kinds of made-up address that never show a page: a file the site sends, and one that leads off to another site.
         if (pathname.endsWith('.csv')) {

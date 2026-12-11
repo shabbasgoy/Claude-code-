@@ -4,9 +4,12 @@
 # a Mac:  bash scripts/check-mac-app.sh release/*.dmg
 # The copy it starts was never downloaded, so macOS's first-open block is not part of this check.
 #
-# The app is started with its own empty profile and is told not to start MailCraft. Only the
-# Dashboard is loaded, so no website is opened and nothing is signed in to.
-# Needs Node.js 22 or newer, for scripts/look-at-hub.mjs, which looks inside the app's window.
+# The app is started with its own empty profile and is told not to start MailCraft. It is then
+# used the way a person would use it on first opening it (scripts/try-hub.mjs): a test order is run
+# from the Dashboard, its practice items are marked as opened, and every tab but Mail is pressed,
+# which loads the first page of each site from the internet. Nothing is typed, and nothing is
+# signed in to: the profile is empty, so each site shows whatever it shows a stranger.
+# Needs Node.js 22 or newer, for the two scripts that look inside the app's window.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -75,11 +78,13 @@ echo "Gatekeeper says: $(spctl --assess --type execute -vv "$APP" 2>&1 | tr '\n'
 
 # 3. Start it, and look inside its window for the names on the tab strip and the programs listed
 #    on the Dashboard. Both are drawn by the app's own scripts, so a blank window does not pass.
-#    start_and_look <label> <seconds to wait> <how to start it...>
+#    With "use" it is then put through its paces as well: the test order, the waiting list, every tab.
+#    start_and_look <label> <seconds to wait> <use|look> <how to start it...>
 start_and_look() {
   local label="$1"
   local limit="$2"
-  shift 2
+  local then="$3"
+  shift 3
   local profile="$WORK/profile-$label"
   local port=$((9300 + RANDOM % 500))
   local log="$WORK/$label.log"
@@ -92,6 +97,17 @@ start_and_look() {
     if seen="$(node "$HERE/look-at-hub.mjs" "$port" 2>&1)"; then
       echo "Started ($label) in $((SECONDS - began)) seconds. Its window shows:"
       echo "$seen" | sed 's/^/  /'
+      if [ "$then" = "use" ]; then
+        echo "Using it ($label):"
+        local used=""
+        if used="$(node "$HERE/try-hub.mjs" "$port" 2>&1)"; then
+          echo "$used" | sed 's/^/  /'
+        else
+          echo "$used" | sed 's/^/  /'
+          tail -20 "$log" >&2 || true
+          fail "the app started ($label) but did not do what was asked of it: $(echo "$used" | grep -v '^STOPPED' | tail -1)"
+        fi
+      fi
       kill "$PID" 2>/dev/null || true
       wait "$PID" 2>/dev/null || true
       PID=""
@@ -110,17 +126,17 @@ start_and_look() {
 
 HOST="$(uname -m)"
 if [ "$HOST" = "arm64" ]; then
-  start_and_look "apple-silicon" 60 arch -arm64
+  start_and_look "apple-silicon" 60 use arch -arm64
   # The Intel part can be run on an Apple silicon Mac that has Rosetta. That first start took
   # over a minute on GitHub's Macs (the Apple silicon part took three seconds), so it is given
   # longer. How it starts on a real Intel Mac is checked separately, on one.
   if arch -x86_64 /usr/bin/true 2>/dev/null; then
-    start_and_look "intel-under-rosetta" 300 arch -x86_64
+    start_and_look "intel-under-rosetta" 300 look arch -x86_64
   else
     echo "Intel part not started: this Mac has no Rosetta."
   fi
 else
-  start_and_look "intel" 120 arch -x86_64
+  start_and_look "intel" 120 use arch -x86_64
 fi
 
 echo "The install file is good."

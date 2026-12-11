@@ -300,8 +300,10 @@ npm run build      # bundles into dist/
 Every push to the working branch also runs on GitHub
 (`.github/workflows/mac-app.yml`): the type check, the unit tests and the app
 scenarios on a Mac, then the install file is built there, checked on that Mac
-and on an Intel Mac (`scripts/check-mac-app.sh`, which starts the app and
-reads its window with `scripts/look-at-hub.mjs`), and posted on the Releases
+and on an Intel Mac (`scripts/check-mac-app.sh`, which starts the app, reads
+its window with `scripts/look-at-hub.mjs` and then uses it with
+`scripts/try-hub.mjs`: a test order from the Dashboard, the practice items
+marked as opened, every tab but Mail pressed), and posted on the Releases
 page if that version is not there yet (`scripts/publish-mac-app.sh`). To post
 a new version, raise `version` in `package.json`.
 
