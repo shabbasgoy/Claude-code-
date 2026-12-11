@@ -5,12 +5,15 @@
 //   2. checks the three practice items it puts on the waiting list, and the count on the tab;
 //   3. marks each one as opened and sees the list and the count go back down;
 //   4. presses every tab in turn and says what each one shows;
-//   5. goes back to the Dashboard.
+//   5. goes back to the Dashboard;
+//   6. times how long each page takes to say whether anything in it is unsaved, which is what the
+//      hub asks a page that has been typed or clicked in before it quits.
 //
 //   node scripts/try-hub.mjs <port> [--seconds-per-tab=45]
 //
 // Ends with 0 when all of that worked, and with 1 at the first thing that did not. A site that
 // cannot be loaded is reported and does not count against the app, unless no site loads at all.
+// Nor does a page that is slow to answer in step 6: that is reported so it can be seen.
 // The Mail tab is not pressed, because pressing it starts MailCraft on the computer.
 // Pressing a tab loads that site's first page from the internet. Nothing is typed or signed in to.
 // Used by scripts/check-mac-app.sh. Needs Node.js 22 or newer.
@@ -45,13 +48,13 @@ async function openPages() {
 }
 
 /** Runs one expression inside a page and gives back its value. */
-function ask(page, expression) {
+function ask(page, expression, seconds = 5) {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(page.webSocketDebuggerUrl);
     const timer = setTimeout(() => {
       socket.close();
-      reject(new Error('the page did not answer within 5 seconds'));
-    }, 5_000);
+      reject(new Error(`the page did not answer within ${seconds} seconds`));
+    }, seconds * 1000);
     socket.addEventListener('open', () => {
       socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
     });
@@ -162,6 +165,8 @@ async function showing(id) {
 // 4. Every tab in turn.
 let loaded = 0;
 let notLoaded = 0;
+/** The page each tab showed, for step 6. */
+const shownBy = [];
 for (const tab of tabs.slice(1)) {
   if (tab.id === 'mail') {
     console.log(`${tab.name} tab: not pressed (pressing it starts MailCraft on this computer)`);
@@ -196,6 +201,7 @@ for (const tab of tabs.slice(1)) {
   if (!settled && last.kind === 'page') settled = last;
   if (settled) {
     loaded += 1;
+    if (!settled.own) shownBy.push({ name: tab.name, id: made.id });
     const title = settled.title.length > 60 ? `${settled.title.slice(0, 57)}…` : settled.title;
     console.log(`${tab.name} tab: showing ${settled.own ? "the hub's own page" : new URL(settled.url).host}${title ? ` ("${title}")` : ''}`);
   } else if (last.kind === 'error') {
@@ -216,5 +222,47 @@ if (notLoaded > 0) {
 await ask(strip, PRESS(`#tabs .tab[data-id=${quoted(home.id)}]`));
 if (!(await until(5, () => ask(strip, CHOSEN), (id) => id === home.id))) stop(`${home.name} tab: pressing it did not choose it.`);
 console.log(`Back on the ${home.name}`);
+
+// 6. How long each page takes to answer what the hub asks before it quits. The hub only asks pages
+//    that have been typed or clicked in, and nothing here has been, so this is the only place a
+//    page that is slow to answer can be seen. It is timed and reported, never failed: a page's
+//    answer is its site's doing. The question is the hub's own, word for word (a test holds it to that).
+const UNSAVED_CHANGES_PROBE = `(() => {
+  try {
+    const event = document.createEvent('BeforeUnloadEvent');
+    event.initEvent('beforeunload', false, true);
+    window.dispatchEvent(event);
+    return event.defaultPrevented || (typeof event.returnValue === 'string' && event.returnValue !== '');
+  } catch {
+    return false;
+  }
+})()`;
+const SECONDS_TO_ANSWER = 10;
+/** How long a page takes over one expression, in milliseconds; undefined when it does not answer in time. */
+async function timed(page, expression) {
+  const started = Date.now();
+  try {
+    await ask(page, expression, SECONDS_TO_ANSWER);
+    return Date.now() - started;
+  } catch {
+    return undefined;
+  }
+}
+if (shownBy.length > 0) {
+  console.log('Asked each page what the hub asks a used page before quitting (is anything unsaved?):');
+  const stillOpen = await openPages();
+  for (const { name, id } of shownBy) {
+    const page = stillOpen.find((candidate) => candidate.id === id);
+    if (!page) {
+      console.log(`  ${name}: its page has gone`);
+      continue;
+    }
+    const sum = await timed(page, '1 + 1');
+    const answer = sum === undefined ? undefined : await timed(page, UNSAVED_CHANGES_PROBE);
+    if (answer !== undefined) console.log(`  ${name}: answered in ${answer} ms`);
+    else if (sum !== undefined) console.log(`  ${name}: no answer in ${SECONDS_TO_ANSWER} seconds (a plain sum took ${sum} ms)`);
+    else console.log(`  ${name}: no answer in ${SECONDS_TO_ANSWER} seconds, not even to a plain sum`);
+  }
+}
 console.log('The app did everything it was asked to.');
 process.exit(0);

@@ -630,7 +630,15 @@ Done so far (2026-12-10):
   page really closes. (Found on GitHub's Apple-silicon Mac: the installed
   hub, asked to quit with Claude's sign-in page open, asked "Claude is not
   answering" because something inside that page never replied, and nobody
-  was there to answer.) Off the Mac, the window's close button asks pop-up
+  was there to answer.) And only a page the owner has typed or clicked in
+  since it loaded is asked at all: the hub notes clicks, taps and keys per
+  page, and forgets them when the page loads afresh. A page nobody has
+  touched is not asked beforehand, and if it objects as it closes it is not
+  listened to, which is the rule browsers use. (Found the same way, one run
+  later: with the frames no longer counted, the same Mac's hub asked "Stripe
+  is not answering" about a sign-in page nobody had touched. Pages that are
+  out of sight can be slow to answer there, and before this change the hub
+  asked every open page.) Off the Mac, the window's close button asks pop-up
   windows too.
 - The built hub is driven through 77 scenarios by `npm run test:app`, on
   Linux and on a Mac (one runs only on a Mac, two only off it): the window
@@ -694,11 +702,16 @@ Done so far (2026-12-10):
   is reported without failing the build, unless no site loads at all; a
   tab that stays blank fails it, because that is what a first page thrown
   out to the normal browser looks like. Mail is not pressed, because that
-  starts MailCraft. (Five more tests in `npm run test:app` hold this check
+  starts MailCraft. (Seven more tests in `npm run test:app` hold this check
   to its word, with made-up sites: all well, one site down, every site
-  down, a first page that leads off to another site, and nothing on the
-  port.) The app is then asked to quit the way Quit in the Dock asks, and
-  given twenty seconds. The hub notes each question it asks the owner on
+  down, a first page that leads off to another site, nothing on the
+  port, a page that is slow to answer, and that the question it times is
+  the hub's own.) Last, each page is asked what the hub asks a used page before
+  quitting, and how long its answer took is printed, with a plain sum beside
+  it for comparison. Nothing fails on this: the hub no longer asks pages
+  nobody has typed in, so this is the one place a page that is slow to
+  answer on a real Mac can be seen. The app is then asked to quit the way
+  Quit in the Dock asks, and given twenty seconds. The hub notes each question it asks the owner on
   its error output, so if it is still there the check can say why: a hub
   waiting for an answer nobody is there to give is shown as a warning with
   the question, and one that had asked nothing fails the build. The same

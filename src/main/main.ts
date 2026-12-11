@@ -51,6 +51,7 @@ import {
   LEAVE,
   QuitIntent,
   PageBallot,
+  TouchedPages,
   UNSAVED_CHANGES_PROBE,
   agreeToClose,
   closeAction,
@@ -109,6 +110,8 @@ const PAGE_ANSWER_MS = 5000;
 const FRAME_ANSWER_MS = 1000;
 /** The address a tab was trying to reach when it last failed to load, by tab id. */
 const failedAddress = new Map<string, string>();
+/** The pages the owner has typed or clicked in since they loaded; only these are asked before they are closed. */
+const touched = new TouchedPages<WebContents>();
 /** A page may hand at most this many addresses to the normal browser in ten seconds. */
 const mayOpenOutside = openGate(5, 10_000);
 /** A page that closes itself has its tab opened again, but not for ever: a page that closes as soon as it loads would go round and round. */
@@ -180,6 +183,9 @@ function heardFrom(contents: WebContents): void {
 function wouldObject(contents: WebContents): Promise<PageAnswer> {
   // A page that has stopped working has nothing left to lose, and would never answer.
   if (contents.isDestroyed() || contents.isCrashed()) return Promise.resolve('agrees');
+  // Nor has a page nobody has typed or clicked in. It is not asked at all, so one that is slow to
+  // answer (a sign-in page busy checking for robots) cannot hold up the close, as it could not in a browser.
+  if (!touched.has(contents)) return Promise.resolve('agrees');
   const page = contents.mainFrame;
   const ask = async (frame: WebFrameMain): Promise<boolean> => (await frame.executeJavaScript(UNSAVED_CHANGES_PROBE)) === true;
   const inner = page.framesInSubtree.filter((frame) => frame !== page);
@@ -277,15 +283,18 @@ function guard(contents: WebContents, service: ServiceHosts): void {
     closeIfEmpty(contents);
   };
   contents.on('will-navigate', (event, url) => check(event, url));
+  contents.on('input-event', (_event, input) => touched.input(contents, input.type));
+  contents.on('did-navigate', () => touched.loaded(contents));
   // Redirects are reported for frames inside the page too (a payment or map frame); those are the page's own business.
   contents.on('will-redirect', (event, url) => {
     if (event.isMainFrame) check(event, url);
   });
   // A page with unsaved changes may refuse to be closed, reloaded or left. Electron would then
-  // block the close without a word; ask instead, as a browser does.
+  // block the close without a word; ask instead, as a browser does. And as in a browser, a page
+  // nobody has typed or clicked in is not listened to: it has nothing of the owner's to lose.
   contents.on('will-prevent-unload', (event) => {
     heardFrom(contents); // it has answered; from here the owner decides, however long that takes
-    if (answeredFor.has(contents) || mayLeave(contents)) event.preventDefault();
+    if (!touched.has(contents) || answeredFor.has(contents) || mayLeave(contents)) event.preventDefault();
     else callOffClosing();
   });
   contents.setWindowOpenHandler(({ url }) => {

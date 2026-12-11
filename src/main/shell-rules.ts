@@ -151,6 +151,32 @@ export const UNSAVED_CHANGES_PROBE = `(() => {
   }
 })()`;
 
+/** The things done to a page that count as using it: a click, a tap, a key. Moving over it or scrolling it does not. */
+const TOUCHES: ReadonlySet<string> = new Set(['mouseDown', 'rawKeyDown', 'keyDown', 'char', 'touchStart', 'gestureTap', 'pointerDown']);
+
+/**
+ * Remembers which pages the owner has typed or clicked in since they loaded. Only such a page can
+ * hold something unsaved, so only such a page is asked before it is closed. Browsers use the same
+ * rule: a page nobody has touched cannot stop its window from closing.
+ */
+export class TouchedPages<Page extends object = object> {
+  private readonly touched = new WeakSet<Page>();
+
+  /** Something was done to the page; `kind` is the name the browser gives it. */
+  input(page: Page, kind: string): void {
+    if (TOUCHES.has(kind)) this.touched.add(page);
+  }
+
+  /** The page has loaded afresh: whatever was typed into the old one went with it. */
+  loaded(page: Page): void {
+    this.touched.delete(page);
+  }
+
+  has(page: Page): boolean {
+    return this.touched.has(page);
+  }
+}
+
 /** What a page said when asked whether it may be closed. */
 export type PageAnswer = 'agrees' | 'objects' | 'silent';
 

@@ -23,7 +23,9 @@ Xero, Stripe and Claude as tabs, with MailCraft one click away.
   too busy to answer within five seconds is asked about by name ("Xero is not
   answering"). Only the page itself can be "not answering": something another
   site has put inside it (a sign-in button, a robot check) that says nothing
-  does not hold up Quit.
+  does not hold up Quit. And only a page you have typed or clicked in is
+  asked at all. A page you have only looked at has nothing of yours to lose,
+  so it closes without a question, as it would in a browser.
 - If a page cannot be loaded, the tab says so with a **Try again** link.
   Reload tries the same address again, and Back returns to the page you were
   on before.

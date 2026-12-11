@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
+import { UNSAVED_CHANGES_PROBE } from '../../src/main/shell-rules';
 import { TABS } from '../../src/main/tabs';
 import { eventually, launchHub, type Hub, type HubOptions } from './hub';
 
@@ -66,6 +67,9 @@ test('try-hub.mjs runs the test order, opens the practice items and presses ever
   }
   expect(tried.output).toContain('Mail tab: not pressed');
   expect(tried.output).toContain('Back on the Dashboard');
+  // It times what the hub asks a page before quitting, so a site whose page is slow to answer shows up.
+  expect(tried.output).toContain('Asked each page what the hub asks a used page before quitting');
+  for (const tab of siteTabs) expect(tried.output).toMatch(new RegExp(`^  ${tab.label}: answered in \\d+ ms$`, 'm'));
   expect(tried.output).toContain('The app did everything it was asked to');
   // It leaves the hub as it found it: nothing waiting, and the Dashboard on show.
   expect(await running.waiting()).toEqual([]);
@@ -121,4 +125,22 @@ test('try-hub.mjs says no when nothing answers on the port', async () => {
 
   expect(tried.status).toBe(1);
   expect(tried.output).toContain('Nothing answered');
+});
+
+test('try-hub.mjs says which page is slow to answer, without failing the app for it', async () => {
+  const { hub: running, port } = await start();
+  // A page that takes a long while over being told it is about to close.
+  await running.setSlowToAnswer(['https://dashboard.stripe.com/']);
+
+  const tried = await tryHub(port);
+
+  expect(tried.status, tried.output).toBe(0);
+  expect(tried.output).toMatch(/^  Stripe: no answer in \d+ seconds \(a plain sum took \d+ ms\)$/m);
+  expect(tried.output).toMatch(/^  Xero: answered in \d+ ms$/m);
+  expect(tried.output).toContain('The app did everything it was asked to');
+}, 120_000);
+
+test('try-hub.mjs asks a page exactly what the hub asks it', async () => {
+  const script = await readFile(SCRIPT, 'utf8');
+  expect(script).toContain(UNSAVED_CHANGES_PROBE);
 });

@@ -67,6 +67,9 @@ async function keepBusy(page: Page, forMs: number): Promise<void> {
   await eventually(async () => expect(await answersWithin(250)).toBe(false), 5000, 0);
 }
 
+/** Script for a page that objects to being closed whether or not anything was typed in it, as some sites' pages do. */
+const OBJECTS_TO_CLOSING = `window.addEventListener('beforeunload', (event) => { event.preventDefault(); event.returnValue = ''; });`;
+
 /** Makes a made-up site page object to being closed, as a page with a half-typed form does. */
 async function leaveUnsaved(page: Page): Promise<void> {
   await page.evaluate(() => {
@@ -1388,9 +1391,47 @@ describe('closing and quitting', () => {
     expect(await hub.quit(15_000)).toBe(true);
   });
 
+  test('a page that is stuck but was never typed or clicked in is closed without a question', async () => {
+    await start();
+    const website = await hub.openTab('website');
+    // Seen on a real Mac: a sign-in page nobody had touched was slow to answer, and the hub would not quit.
+    await keepBusy(website, 120_000);
+
+    const gone = await hub.quit(12_000);
+    expect(await hub.askedInAll()).toEqual([]);
+    expect(gone).toBe(true);
+  });
+
+  test('a page that would object, but was never typed or clicked in, is closed as a browser would close it', async () => {
+    await start();
+    await hub.openTab('xero');
+    await hub.runInPage('https://go.xero.com/', OBJECTS_TO_CLOSING);
+
+    const gone = await hub.quit(12_000);
+    expect(await hub.askedInAll()).toEqual([]);
+    expect(gone).toBe(true);
+  });
+
+  test('what was typed into a page goes when the page is loaded afresh, and it is then not asked', async () => {
+    await start();
+    const xero = await hub.openTab('xero');
+    await xero.locator('#notes').click();
+    await xero.keyboard.type('half-typed');
+    await hub.chooseFromViewMenu('Reload This Tab');
+    await eventually(async () => expect(await xero.locator('#notes').inputValue()).toBe(''));
+    await hub.runInPage('https://go.xero.com/', OBJECTS_TO_CLOSING);
+
+    const gone = await hub.quit(12_000);
+    expect(await hub.askedInAll()).toEqual([]);
+    expect(gone).toBe(true);
+  });
+
   test('a frame inside a page that never answers does not hold up quitting, or have the owner asked about a page that is fine', async () => {
     await start();
     const website = await hub.openTab('website');
+    // Typed in, so the page is one the hub asks before closing it.
+    await website.locator('#notes').click();
+    await website.keyboard.type('x');
     // Something another site put in the page (a sign-in button, a robot check) that is busy with its own sums.
     await website.evaluate(
       () =>

@@ -38,6 +38,7 @@ interface TestGlobals {
   __agents: string[];
   __unreachable: string[];
   __leadingOff: string[];
+  __slowToAnswer: string[];
 }
 
 export interface HubOptions {
@@ -254,6 +255,16 @@ export class Hub {
     }, prefixes);
   }
 
+  /**
+   * Makes pages whose addresses start with any of these take a minute over being told they are about
+   * to close, as a page that does a lot of tidying up at that moment would.
+   */
+  async setSlowToAnswer(prefixes: string[]): Promise<void> {
+    await this.app.evaluate((_electron, value) => {
+      (globalThis as unknown as TestGlobals).__slowToAnswer = value;
+    }, prefixes);
+  }
+
   /** Makes the page at an address stop working, as a page that has run out of memory does. */
   async crashPage(address: string): Promise<void> {
     await this.app.evaluate(({ webContents }, url) => {
@@ -274,6 +285,22 @@ export class Hub {
       if (!page || page.isCrashed()) return null;
       return (await page.executeJavaScript('document.body.innerText')) as string;
     }, addressStart);
+  }
+
+  /**
+   * Runs a line of script in the page at an address, the way the page's own code runs. The test
+   * driver's own way of running script in a page counts, to the browser, as the owner using the
+   * page; this does not.
+   */
+  async runInPage(address: string, script: string): Promise<void> {
+    await this.app.evaluate(
+      async ({ webContents }, given) => {
+        const page = webContents.getAllWebContents().find((contents) => contents.getURL() === given.address);
+        if (!page) throw new Error('no page at ' + given.address);
+        await page.executeJavaScript(given.script, false);
+      },
+      { address, script },
+    );
   }
 
   /** How many windows the hub has open: its own, and the pop-ups its tabs opened. */
@@ -436,6 +463,7 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
     globals.__agents = [];
     globals.__unreachable = [];
     globals.__leadingOff = [];
+    globals.__slowToAnswer = [];
     shell.openExternal = (url: string) => {
       globals.__opened.push(url);
       return Promise.resolve();
@@ -466,8 +494,11 @@ export async function launchHub(options: HubOptions = {}): Promise<Hub> {
         if (pathname.startsWith('/leaving/')) {
           return new Response(null, { status: 302, headers: { location: `https://elsewhere.example/${pathname.slice('/leaving/'.length)}` } });
         }
+        const slow = globals.__slowToAnswer.some((prefix) => request.url.startsWith(prefix))
+          ? '<script>addEventListener("beforeunload", () => { const until = Date.now() + 60000; while (Date.now() < until) { /* busy */ } });</script>'
+          : '';
         const page = `<!doctype html><meta charset="utf-8"><title>Made-up ${host}</title>
-<body><h1 id="where">${host}${pathname}</h1><p><textarea id="notes" rows="3" cols="40"></textarea></p></body>`;
+<body><h1 id="where">${host}${pathname}</h1><p><textarea id="notes" rows="3" cols="40"></textarea></p>${slow}</body>`;
         return new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } });
       });
     }

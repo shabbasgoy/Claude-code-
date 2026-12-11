@@ -4,6 +4,7 @@ import {
   MAX_POPUPS,
   PageBallot,
   QuitIntent,
+  TouchedPages,
   closeAction,
   closingOrder,
   closingStep,
@@ -306,5 +307,52 @@ describe('the limits on pop-up windows', () => {
 
   test('a pop-up can be minimised, and keeps its menu bar out of the way', () => {
     expect(popupWindowOptions()).toMatchObject({ minimizable: true, autoHideMenuBar: true });
+  });
+});
+
+describe('TouchedPages', () => {
+  const page = {};
+
+  test('a page nobody has typed or clicked in has not been touched', () => {
+    expect(new TouchedPages().has(page)).toBe(false);
+  });
+
+  test.each(['mouseDown', 'rawKeyDown', 'keyDown', 'char', 'touchStart', 'gestureTap', 'pointerDown'])(
+    'a %s in a page touches it',
+    (kind) => {
+      const touched = new TouchedPages();
+      touched.input(page, kind);
+      expect(touched.has(page)).toBe(true);
+    },
+  );
+
+  test.each(['mouseMove', 'mouseEnter', 'mouseLeave', 'mouseWheel', 'mouseUp', 'keyUp', 'gestureScrollBegin', 'contextMenu', 'undefined', ''])(
+    'only passing over a page, or scrolling it, does not: %s',
+    (kind) => {
+      const touched = new TouchedPages();
+      touched.input(page, kind);
+      expect(touched.has(page)).toBe(false);
+    },
+  );
+
+  test('touching one page says nothing about another', () => {
+    const touched = new TouchedPages();
+    touched.input(page, 'keyDown');
+    expect(touched.has({})).toBe(false);
+  });
+
+  test('a page that loads afresh starts untouched: what was typed went with the old page', () => {
+    const touched = new TouchedPages();
+    touched.input(page, 'keyDown');
+    touched.loaded(page);
+    expect(touched.has(page)).toBe(false);
+  });
+
+  test('it can be touched again after loading afresh', () => {
+    const touched = new TouchedPages();
+    touched.input(page, 'keyDown');
+    touched.loaded(page);
+    touched.input(page, 'mouseDown');
+    expect(touched.has(page)).toBe(true);
   });
 });
