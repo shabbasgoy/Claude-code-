@@ -1,7 +1,7 @@
 {
   "name": "slingin-equipment-hub",
   "productName": "Slingin Equipment HUB",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "One window for the Slingin website, admin, Xero, Stripe, Claude, Google Workspace and MailCraft",
   "private": true,
   "main": "dist/main.js",
