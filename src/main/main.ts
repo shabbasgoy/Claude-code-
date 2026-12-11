@@ -144,6 +144,9 @@ function popupOf(contents: WebContents): BrowserWindow | undefined {
 function mayLeave(contents: WebContents, answer: 'objects' | 'silent' = 'objects'): boolean {
   const label = tabOf(contents)?.label;
   const question = answer === 'silent' ? stuckQuestion(label) : leaveQuestion(label);
+  // Noted on the error output too: a hub that will not quit because it is waiting for an answer
+  // nobody can see (a window on another screen, a build machine) can then be understood afterwards.
+  console.error(`${APP_NAME} asked: ${question.message}`);
   // A question attached to a window that is out of sight would never be seen, so it then stands on its own.
   const parent = popupOf(contents) ?? (window?.isVisible() ? window : undefined);
   const choice = parent ? dialog.showMessageBoxSync(parent, question) : dialog.showMessageBoxSync(question);

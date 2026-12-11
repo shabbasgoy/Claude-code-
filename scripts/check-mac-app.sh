@@ -29,7 +29,8 @@ fail() {
 
 cleanup() {
   if [ -n "$PID" ]; then
-    kill "$PID" 2>/dev/null || true
+    # Not asked nicely: an app that is asked to quit may stop to ask a question first.
+    kill -9 "$PID" 2>/dev/null || true
     wait "$PID" 2>/dev/null || true
   fi
   hdiutil detach "$MOUNT" -quiet 2>/dev/null || true
@@ -76,6 +77,31 @@ case "$ARCHS" in *x86_64*) ;; *) fail "the app has no Intel part (found: $ARCHS)
 # "rejected", which is why the install steps include "Open Anyway". Shown for the record only.
 echo "Gatekeeper says: $(spctl --assess --type execute -vv "$APP" 2>&1 | tr '\n' ' ' || true)"
 
+# Asks the app to quit, the way Quit in the Dock does, and gives it a while to go. An app that is
+# still there is waiting for an answer to a question, and nobody is here to give one; the hub
+# writes each question it asks to its log, so the question is shown and the app is then ended.
+#    stop_app <label> <its log>
+stop_app() {
+  local label="$1"
+  local log="$2"
+  local waited=0
+  kill "$PID" 2>/dev/null || true
+  while kill -0 "$PID" 2>/dev/null && [ "$waited" -lt 20 ]; do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if kill -0 "$PID" 2>/dev/null; then
+    echo "::warning title=Mac install file::the app ($label) did not quit within 20 seconds of being asked to"
+    echo "Asked to quit ($label), it was still running 20 seconds later. Before quitting it asked:"
+    grep -a "asked:" "$log" | sed 's/^/  /' || echo "  (nothing that it wrote down)"
+    kill -9 "$PID" 2>/dev/null || true
+  else
+    echo "Asked to quit ($label), it quit within $waited seconds."
+  fi
+  wait "$PID" 2>/dev/null || true
+  PID=""
+}
+
 # 3. Start it, and look inside its window for the names on the tab strip and the programs listed
 #    on the Dashboard. Both are drawn by the app's own scripts, so a blank window does not pass.
 #    With "use" it is then put through its paces as well: the test order, the waiting list, every tab.
@@ -108,9 +134,7 @@ start_and_look() {
           fail "the app started ($label) but did not do what was asked of it: $(echo "$used" | grep -v '^STOPPED' | tail -1)"
         fi
       fi
-      kill "$PID" 2>/dev/null || true
-      wait "$PID" 2>/dev/null || true
-      PID=""
+      stop_app "$label" "$log"
       return 0
     fi
     if ! kill -0 "$PID" 2>/dev/null; then

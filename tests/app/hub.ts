@@ -75,6 +75,7 @@ export async function eventually<T>(attempt: () => T | Promise<T>, timeoutMs = 1
 export class Hub {
   private readonly tabPages = new Map<string, Page>();
   private exited = false;
+  private errorOutput = '';
 
   constructor(
     readonly app: ElectronApplication,
@@ -86,6 +87,14 @@ export class Hub {
     app.on('close', () => {
       this.exited = true;
     });
+    app.process().stderr?.on('data', (chunk: Buffer) => {
+      this.errorOutput += chunk.toString();
+    });
+  }
+
+  /** Everything the hub has written to its error output, which is where it notes what it asked the owner. */
+  said(): string {
+    return this.errorOutput;
   }
 
   get settingsDir(): string {

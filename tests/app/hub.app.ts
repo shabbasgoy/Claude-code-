@@ -1218,6 +1218,8 @@ describe('closing and quitting', () => {
 
     expect(await hub.quit(3000)).toBe(false);
     expect(await hub.asked()).toEqual(['Leave Admin?']);
+    // It also notes the question where a hub nobody is watching can be read afterwards.
+    await eventually(() => expect(hub.said()).toContain('asked: Leave Admin?'));
     expect(await hub.windowCounts()).toEqual({ hub: 1, popups: 0 });
     // The tab asked about still holds what was typed, and the other tab was not closed behind it.
     expect(await admin.locator('#notes').inputValue()).toBe('half-typed');
